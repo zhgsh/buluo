@@ -70,12 +70,23 @@ function getMaxBarracksLevel(village: VillageState): number {
   return maxLv;
 }
 
+function getMaxDarkBarracksLevel(village: VillageState): number {
+  let maxLv = 0;
+  for (const b of village.buildings) {
+    if (b.type === 'dark_barracks' && b.level > 0 && b.upgradingToLevel !== 1) {
+      maxLv = Math.max(maxLv, b.level);
+    }
+  }
+  return maxLv;
+}
+
 export function evaluateAttackStrategy(
   village: VillageState,
   target: StrategyTargetInput
 ): AttackStrategyEvaluation {
   const caps = getResourceCaps(village);
   const maxBarracksLv = getMaxBarracksLevel(village);
+  const maxDarkBarracksLv = getMaxDarkBarracksLevel(village);
 
   let cannonCount = 0;
   let archerTowerCount = 0;
@@ -98,8 +109,10 @@ export function evaluateAttackStrategy(
     else if (
       b.type === 'gold_mine' ||
       b.type === 'elixir_collector' ||
+      b.type === 'dark_elixir_drill' ||
       b.type === 'gold_storage' ||
-      b.type === 'elixir_storage'
+      b.type === 'elixir_storage' ||
+      b.type === 'dark_elixir_storage'
     ) {
       resourceCount += 1;
     }
@@ -113,7 +126,12 @@ export function evaluateAttackStrategy(
 
   const usedSpace = getUsedTroopSpace(village.army);
   const reinforcementSpace = getUsedClanSpace(village.clanReinforcements);
-  const spellCount = (village.spells.heal ?? 0) + (village.spells.rage ?? 0);
+  const spellCount =
+    (village.spells.heal ?? 0) +
+    (village.spells.rage ?? 0) +
+    (village.spells.lightning ?? 0) +
+    (village.spells.jump ?? 0) +
+    (village.spells.freeze ?? 0);
 
   let totalHp = 0;
   let totalDps = 0;
@@ -136,8 +154,8 @@ export function evaluateAttackStrategy(
       totalDps += reinf * lvStats.dps * 1.15;
     }
     const combined = owned + reinf;
-    if (t === 'giant') tankCount += combined;
-    if (t === 'archer') rangedCount += combined;
+    if (t === 'giant' || t === 'hog_rider' || t === 'valkyrie') tankCount += combined;
+    if (t === 'archer' || t === 'minion') rangedCount += combined;
     if (t === 'wall_breaker') wallBreakerCount += combined;
     if (def.isAir) airCount += combined;
   }
@@ -149,7 +167,10 @@ export function evaluateAttackStrategy(
     const def = TROOP_CATALOG[t];
     const ownedCount = village.army[t] ?? 0;
     const reinforcementCount = village.clanReinforcements?.[t] ?? 0;
-    const unlocked = maxBarracksLv >= def.barracksLevelRequired;
+    const unlocked =
+      def.trainResource === 'dark_elixir'
+        ? maxDarkBarracksLv >= (def.darkBarracksLevelRequired ?? 1)
+        : maxBarracksLv >= def.barracksLevelRequired;
 
     let score = 62;
     let reason = def.role;
@@ -205,6 +226,21 @@ export function evaluateAttackStrategy(
         wallCount >= 12
           ? '资源建筑双倍伤害，建议待前排破墙清炮后再派哥布林收割资源'
           : `外围共 ${resourceCount} 座矿场/仓库，极速掠夺资源效率极佳`;
+    } else if (t === 'minion') {
+      score = airDefenseCount === 0 ? 89 : Math.max(52, 76 - airDefenseCount * 8);
+      reason =
+        airDefenseCount === 0
+          ? '无防空火力威胁，亡灵高速远程清边输出极稳'
+          : '2人口高速暗黑空军，适合配合气球收尾或绕开地面加农炮';
+    } else if (t === 'hog_rider') {
+      score = Math.min(95, 74 + (wallCount >= 10 ? 14 : 6) + (singleGroundCount >= 2 ? 6 : 0));
+      reason =
+        wallCount >= 10
+          ? `无视 ${wallCount} 段城墙直接飞跃突袭防御塔，克制闭环阵型`
+          : '高机动越墙拆塔核心，建议配合疗伤或冰冻法术切入腹地';
+    } else if (t === 'valkyrie') {
+      score = Math.min(93, 72 + (resourceCount + splashCount >= 4 ? 14 : 5));
+      reason = '360° 旋风重斧横扫密集建筑群，搭配弹跳或狂暴法术直捣核心';
     } else if (t === 'barbarian') {
       score = target.thLevel <= 2 && splashCount === 0 ? 86 : 64;
       if (splashCount >= 1) score -= splashCount * 9;
@@ -222,7 +258,7 @@ export function evaluateAttackStrategy(
       ownedCount,
       reinforcementCount,
       unlocked,
-      barracksRequired: def.barracksLevelRequired,
+      barracksRequired: def.darkBarracksLevelRequired ?? def.barracksLevelRequired,
       reason,
     };
   }).sort((a, b) => b.effectivenessScore - a.effectivenessScore);
@@ -248,7 +284,7 @@ export function evaluateAttackStrategy(
     }
 
     if ((cannonCount + archerTowerCount + splashCount >= 2 || target.thLevel >= 2) && tankCount === 0 && airCount === 0) {
-      warnings.push('当前配兵缺少巨人前排抗伤，脆弱兵种易被防塔集火快速击溃');
+      warnings.push('当前配兵缺少巨人/野猪等前排抗伤，脆弱兵种易被防塔集火快速击溃');
       synergyAdjustment -= 12;
     }
 
@@ -257,18 +293,18 @@ export function evaluateAttackStrategy(
       synergyAdjustment -= 8;
     }
 
-    if (wallCount >= 14 && wallBreakerCount === 0 && airCount === 0 && rangedCount < 4) {
-      warnings.push('敌阵城墙封锁严密，缺少炸弹人破墙或足够弓箭手隔墙火力');
+    if (wallCount >= 14 && wallBreakerCount === 0 && airCount === 0 && rangedCount < 4 && (village.army.hog_rider ?? 0) === 0 && (village.spells.jump ?? 0) === 0) {
+      warnings.push('敌阵城墙封锁严密，缺少炸弹人/野猪/弹跳法术破墙');
       synergyAdjustment -= 8;
     }
 
     if (airDefenseCount >= 1 && airCount > 0 && tankCount === 0 && rangedCount < 4) {
-      warnings.push('敌方已部署防空火箭，纯气球强攻风险较高，建议搭配地面部队先拆防空');
+      warnings.push('敌方已部署防空火箭，纯气球强攻风险较高，建议搭配地面部队先拆防空或携带雷电法术');
       synergyAdjustment -= 8;
     }
 
     if (spellCount === 0 && target.thLevel >= 3) {
-      warnings.push('面对 3 本以上防线建议在法术工厂炼制疗伤或狂暴法术提升容错');
+      warnings.push('面对 3 本以上防线建议在法术工厂炼制疗伤、狂暴、雷电或冰冻法术提升容错');
       synergyAdjustment -= 5;
     }
   }

@@ -11,7 +11,28 @@ interface WxImageGlobals {
 
 function getWxCreateImage(): (() => HTMLImageElement) | null {
   const wxObj = (globalThis as unknown as { wx?: WxImageGlobals }).wx;
-  return typeof wxObj?.createImage === 'function' ? wxObj.createImage : null;
+  if (wxObj && typeof wxObj.createImage === 'function') {
+    return () => wxObj.createImage!();
+  }
+  return null;
+}
+
+function buildWxCandidateUrls(url: string): string[] {
+  if (url.startsWith('data:')) return [url];
+  const stripped = url.replace(/^\.?\//, '');
+  return Array.from(new Set([stripped, url, `./${stripped}`, `/${stripped}`]));
+}
+
+function loadWxImageElement(
+  createImage: () => HTMLImageElement,
+  src: string
+): Promise<HTMLImageElement> {
+  return new Promise((resolve, reject) => {
+    const img = createImage();
+    img.onload = () => resolve(img);
+    img.onerror = () => reject(new Error(`Failed to load wx sprite: ${src}`));
+    img.src = src;
+  });
 }
 
 interface StoredSpriteRecord {
@@ -150,21 +171,29 @@ export function createSpriteRegistry<K extends string>(
 
     try {
       // 0. WeChat Mini Game runtime: load local packaged PNGs directly via wx.createImage()
-      if (wxCreateImage && (typeof document === 'undefined' || typeof window === 'undefined')) {
-        const wxImg = await new Promise<HTMLImageElement>((resolve, reject) => {
-          const img = wxCreateImage();
-          img.onload = () => resolve(img);
-          img.onerror = () => reject(new Error(`Failed to load wx sprite: ${url}`));
-          img.src = url;
-        });
-        const w = wxImg.naturalWidth || wxImg.width;
-        const h = wxImg.naturalHeight || wxImg.height;
-        if (w > 0 && h > 0) {
-          cache.set(key, { canvas: wxImg, dataUrl: url, width: w, height: h });
-          retryCount.delete(key);
+      if (wxCreateImage) {
+        // WeChat Mini Game wx.createImage() does not support inline data:image/svg+xml URIs;
+        // vector fallbacks in canvasRenderer & canvasUi render these units/buildings directly.
+        if (url.startsWith('data:image/svg+xml')) {
           inFlight.delete(key);
-          notify();
           return;
+        }
+        const candidates = buildWxCandidateUrls(url);
+        for (const candidate of candidates) {
+          try {
+            const wxImg = await loadWxImageElement(wxCreateImage, candidate);
+            const w = wxImg.naturalWidth || wxImg.width;
+            const h = wxImg.naturalHeight || wxImg.height;
+            if (w > 0 && h > 0) {
+              cache.set(key, { canvas: wxImg, dataUrl: candidate, width: w, height: h });
+              retryCount.delete(key);
+              inFlight.delete(key);
+              notify();
+              return;
+            }
+          } catch {
+            // Try next candidate path convention
+          }
         }
         throw new Error(`Empty wx sprite dimensions for ${key}`);
       }

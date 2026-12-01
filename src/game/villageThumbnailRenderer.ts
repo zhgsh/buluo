@@ -1,5 +1,6 @@
 import { renderVillageCanvas } from './canvasRenderer';
 import type { VillageState } from './types';
+import { getVillageMapSize } from './villageLogic';
 import {
   type VillageLayoutStats,
   computeVillageLayoutStats,
@@ -26,7 +27,8 @@ export function generateVillageThumbnailDataUrl(
   options: { width?: number; height?: number; nowMs?: number } = {}
 ): GeneratedVillageThumbnail {
   const nowMs = options.nowMs ?? Date.now();
-  const framing = computeVillageThumbnailFraming(options.width ?? 800, options.height ?? 480);
+  const mapSize = getVillageMapSize(village);
+  const framing = computeVillageThumbnailFraming(options.width ?? 800, options.height ?? 480, mapSize);
   const stats = computeVillageLayoutStats(village);
   const summary = formatVillageLayoutSummary(stats);
 

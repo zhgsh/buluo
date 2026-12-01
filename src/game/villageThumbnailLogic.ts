@@ -1,5 +1,5 @@
 import { BUILDING_CATALOG, GRID_SIZE } from './catalog';
-import { type CameraState, TILE_H, TILE_W } from './isoMath';
+import { type CameraState, getVillageCenterWorld, TILE_H, TILE_W } from './isoMath';
 import type { VillageState } from './types';
 
 export interface VillageThumbnailFraming {
@@ -25,30 +25,34 @@ const DEFENSE_TYPES = new Set([
   'mortar',
   'air_defense',
   'wizard_tower',
+  'hidden_tesla',
 ]);
 
 const RESOURCE_TYPES = new Set([
   'gold_mine',
   'elixir_collector',
+  'dark_elixir_drill',
   'gold_storage',
   'elixir_storage',
+  'dark_elixir_storage',
 ]);
 
 /**
- * Computes camera framing so the entire 28x28 isometric village clearing plus
+ * Computes camera framing so the entire isometric village clearing plus
  * tall building roofs and outer border trees fit cleanly inside the thumbnail.
  */
 export function computeVillageThumbnailFraming(
   width = 800,
-  height = 480
+  height = 480,
+  mapSize = GRID_SIZE
 ): VillageThumbnailFraming {
   const safeW = Math.max(320, Math.round(width));
   const safeH = Math.max(200, Math.round(height));
 
-  // Isometric diamond spans GRID_SIZE * TILE_W horizontally and GRID_SIZE * TILE_H vertically.
+  // Isometric diamond spans mapSize * TILE_W horizontally and mapSize * TILE_H vertically.
   // Add small margin for tall Town Hall roofs, outer forest props, and bottom caption strip.
-  const worldSpanW = GRID_SIZE * TILE_W + 210;
-  const worldSpanH = GRID_SIZE * TILE_H + 220;
+  const worldSpanW = mapSize * TILE_W + 210;
+  const worldSpanH = mapSize * TILE_H + 220;
 
   const sidePad = safeW * 0.04;
   const topPad = safeH * 0.06;
@@ -58,14 +62,15 @@ export function computeVillageThumbnailFraming(
     (safeW - sidePad * 2) / worldSpanW,
     (safeH - topPad - bottomPad) / worldSpanH
   );
-  const zoom = Math.max(0.28, Math.min(1.2, Number(rawZoom.toFixed(4))));
+  const zoom = Math.max(0.18, Math.min(1.2, Number(rawZoom.toFixed(4))));
+  const center = getVillageCenterWorld(mapSize);
 
   return {
     width: safeW,
     height: safeH,
     camera: {
-      x: 0,
-      y: -18,
+      x: center.x,
+      y: center.y - 18,
       zoom,
     },
   };

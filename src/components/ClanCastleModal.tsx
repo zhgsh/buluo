@@ -23,6 +23,7 @@ interface ClanCastleModalProps {
   onRequestReinforcements: (preference: ReinforcementPreference) => void;
   onDismissReinforcement: (troopType: TroopType) => void;
   onOpenShop: () => void;
+  onOpenClanWar?: () => void;
 }
 
 const PREFERENCES: Array<{ id: ReinforcementPreference; label: string; desc: string }> = [
@@ -40,6 +41,7 @@ export const ClanCastleModal: React.FC<ClanCastleModalProps> = ({
   onRequestReinforcements,
   onDismissReinforcement,
   onOpenShop,
+  onOpenClanWar,
 }) => {
   const [preference, setPreference] = useState<ReinforcementPreference>('balanced');
   const [liveNowMs, setLiveNowMs] = useState<number>(() => Math.max(nowMs, Date.now()));
@@ -150,14 +152,28 @@ export const ClanCastleModal: React.FC<ClanCastleModalProps> = ({
             <>
               {/* Simulated Alliance Switcher */}
               <section className="space-y-2.5">
-                <div className="flex items-center justify-between">
+                <div className="flex items-center justify-between gap-2">
                   <h3 className="text-sm font-extrabold text-amber-200 flex items-center gap-1.5">
                     <Users className="w-4 h-4 text-sky-400" />
                     模拟部落联盟
                   </h3>
-                  <span className="text-[11px] font-bold text-sky-300">
-                    {currentAlliance.badge}
-                  </span>
+                  <div className="flex items-center gap-2.5">
+                    <span className="text-[11px] font-bold text-sky-300">
+                      {currentAlliance.badge}
+                    </span>
+                    {onOpenClanWar && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onClose();
+                          onOpenClanWar();
+                        }}
+                        className="clash-btn px-2.5 py-1 rounded-lg bg-gradient-to-b from-amber-500 to-red-600 border border-amber-300/70 text-white text-[11px] font-extrabold whitespace-nowrap cursor-pointer"
+                      >
+                        前往部落对战
+                      </button>
+                    )}
+                  </div>
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">

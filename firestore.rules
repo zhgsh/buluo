@@ -1,0 +1,188 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Core Primitives
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    // Building layout entry guard (Pillar 5)
+    function isValidBuildingEntry(entry) {
+      return entry is map
+        && entry.keys().hasAll(['type', 'level', 'gx', 'gy'])
+        && entry.keys().hasOnly(['type', 'level', 'gx', 'gy'])
+        && entry.type is string && entry.type.size() >= 1 && entry.type.size() <= 32
+        && entry.level is int && entry.level >= 1 && entry.level <= 20
+        && entry.gx is int && entry.gx >= 0 && entry.gx <= 27
+        && entry.gy is int && entry.gy >= 0 && entry.gy <= 27;
+    }
+
+    // Validation Blueprint: VillageProfile (Pillar 2)
+    function isValidVillageProfile(data) {
+      return data.keys().hasAll([
+          'uid', 'commanderName', 'clanName', 'townHallLevel', 'trophies',
+          'defensePower', 'buildingCount', 'lootGoldPool', 'lootElixirPool',
+          'lootDarkElixirPool', 'buildings', 'isMatchmakingOpen', 'isOnline',
+          'winsCount', 'defensesCount', 'lastActiveAt', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'commanderName', 'clanName', 'townHallLevel', 'trophies',
+          'defensePower', 'buildingCount', 'lootGoldPool', 'lootElixirPool',
+          'lootDarkElixirPool', 'buildings', 'isMatchmakingOpen', 'isOnline',
+          'winsCount', 'defensesCount', 'lastActiveAt', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.uid)
+        && data.uid == request.auth.uid
+        && data.commanderName is string && data.commanderName.size() >= 1 && data.commanderName.size() <= 36
+        && data.clanName is string && data.clanName.size() <= 36
+        && data.townHallLevel is int && data.townHallLevel >= 1 && data.townHallLevel <= 15
+        && data.trophies is int && data.trophies >= 0 && data.trophies <= 100000
+        && data.defensePower is int && data.defensePower >= 0 && data.defensePower <= 500000
+        && data.buildingCount is int && data.buildingCount >= 1 && data.buildingCount <= 260
+        && data.lootGoldPool is int && data.lootGoldPool >= 0 && data.lootGoldPool <= 5000000
+        && data.lootElixirPool is int && data.lootElixirPool >= 0 && data.lootElixirPool <= 5000000
+        && data.lootDarkElixirPool is int && data.lootDarkElixirPool >= 0 && data.lootDarkElixirPool <= 500000
+        && data.buildings is list && data.buildings.size() >= 1 && data.buildings.size() <= 260
+        && data.buildings.size() == data.buildingCount
+        && isValidBuildingEntry(data.buildings[0])
+        && isValidBuildingEntry(data.buildings[data.buildings.size() - 1])
+        && data.isMatchmakingOpen is bool
+        && data.isOnline is bool
+        && data.winsCount is int && data.winsCount >= 0 && data.winsCount <= 1000000
+        && data.defensesCount is int && data.defensesCount >= 0 && data.defensesCount <= 1000000
+        && data.lastActiveAt is timestamp
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // Action helpers for VillageProfile updates (Phase 4 Action-Based Update Pattern)
+    function isHeartbeatUpdate() {
+      return incoming().diff(existing()).affectedKeys().hasOnly(['isOnline', 'lastActiveAt', 'updatedAt']);
+    }
+
+    function isLayoutSyncUpdate() {
+      return incoming().diff(existing()).affectedKeys().hasOnly([
+        'commanderName', 'clanName', 'townHallLevel', 'trophies',
+        'defensePower', 'buildingCount', 'lootGoldPool', 'lootElixirPool',
+        'lootDarkElixirPool', 'buildings', 'isMatchmakingOpen', 'isOnline',
+        'winsCount', 'defensesCount', 'lastActiveAt', 'updatedAt'
+      ]);
+    }
+
+    // Validation Blueprint: BattleChallenge (Pillar 2)
+    function isValidBattleChallenge(data) {
+      return data.keys().hasAll([
+          'attackerUid', 'attackerName', 'attackerTH',
+          'defenderUid', 'defenderName', 'defenderTH',
+          'stars', 'destructionPercent', 'trophyDelta',
+          'lootGold', 'lootElixir', 'lootDarkElixir',
+          'durationSec', 'status', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'attackerUid', 'attackerName', 'attackerTH',
+          'defenderUid', 'defenderName', 'defenderTH',
+          'stars', 'destructionPercent', 'trophyDelta',
+          'lootGold', 'lootElixir', 'lootDarkElixir',
+          'durationSec', 'status', 'createdAt'
+        ])
+        && isValidId(data.attackerUid)
+        && data.attackerUid == request.auth.uid
+        && data.attackerName is string && data.attackerName.size() >= 1 && data.attackerName.size() <= 36
+        && data.attackerTH is int && data.attackerTH >= 1 && data.attackerTH <= 15
+        && isValidId(data.defenderUid)
+        && data.defenderUid != request.auth.uid
+        && data.defenderName is string && data.defenderName.size() >= 1 && data.defenderName.size() <= 36
+        && data.defenderTH is int && data.defenderTH >= 1 && data.defenderTH <= 15
+        && data.stars is int && data.stars >= 0 && data.stars <= 3
+        && data.destructionPercent is int && data.destructionPercent >= 0 && data.destructionPercent <= 100
+        && data.trophyDelta is int && data.trophyDelta >= -50 && data.trophyDelta <= 50
+        && data.lootGold is int && data.lootGold >= 0 && data.lootGold <= 5000000
+        && data.lootElixir is int && data.lootElixir >= 0 && data.lootElixir <= 5000000
+        && data.lootDarkElixir is int && data.lootDarkElixir >= 0 && data.lootDarkElixir <= 500000
+        && data.durationSec is int && data.durationSec >= 0 && data.durationSec <= 600
+        && data.status is string && data.status == 'recorded'
+        && data.createdAt is timestamp;
+    }
+
+    // Online Village Matchmaking Directory (zero PII)
+    match /villages/{villageId} {
+      allow get: if isSignedIn()
+        && isValidId(villageId)
+        && (existing().isMatchmakingOpen == true || existing().uid == request.auth.uid);
+
+      allow list: if isSignedIn()
+        && (existing().isMatchmakingOpen == true || existing().uid == request.auth.uid);
+
+      allow create: if isSignedIn()
+        && isVerifiedUser()
+        && isValidId(villageId)
+        && villageId == request.auth.uid
+        && isValidVillageProfile(incoming())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && incoming().lastActiveAt == request.time;
+
+      allow update: if isSignedIn()
+        && isVerifiedUser()
+        && isValidId(villageId)
+        && villageId == request.auth.uid
+        && isValidVillageProfile(incoming())
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().lastActiveAt == request.time
+        && (isHeartbeatUpdate() || isLayoutSyncUpdate());
+
+      allow delete: if isSignedIn()
+        && isVerifiedUser()
+        && isValidId(villageId)
+        && villageId == request.auth.uid;
+    }
+
+    // Immutable Competitive Battle Records (Attack & Defense Logs)
+    match /battleChallenges/{challengeId} {
+      allow get: if isSignedIn()
+        && isValidId(challengeId)
+        && (existing().attackerUid == request.auth.uid || existing().defenderUid == request.auth.uid);
+
+      allow list: if isSignedIn()
+        && (existing().attackerUid == request.auth.uid || existing().defenderUid == request.auth.uid);
+
+      allow create: if isSignedIn()
+        && isVerifiedUser()
+        && isValidId(challengeId)
+        && isValidBattleChallenge(incoming())
+        && incoming().createdAt == request.time
+        && exists(/databases/$(database)/documents/villages/$(incoming().defenderUid));
+
+      allow update, delete: if false;
+    }
+
+    // Connection validation document
+    match /test/{docId} {
+      allow get: if isSignedIn() && docId == 'connection';
+      allow list, write: if false;
+    }
+  }
+}

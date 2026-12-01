@@ -1,7 +1,7 @@
 import React from 'react';
 import { Film, Play, Trash2, X } from 'lucide-react';
 import { SPELL_CATALOG, TROOP_CATALOG } from '../game/catalog';
-import { ElixirIcon, GoldIcon, StarIcon, TrophyIcon } from '../game/svgIcons';
+import { ElixirIcon, GoldIcon, StarIcon } from '../game/svgIcons';
 import type { BattleReplay, SpellType, TroopType } from '../game/types';
 
 interface ReplayListModalProps {
@@ -133,18 +133,6 @@ export const ReplayListModal: React.FC<ReplayListModalProps> = ({
                       </span>
                       <span className="flex items-center gap-1 text-fuchsia-300">
                         <ElixirIcon className="w-3.5 h-3.5" />+{replay.result.lootElixir}
-                      </span>
-                      <span
-                        className={`flex items-center gap-1 ${
-                          replay.result.trophyDelta >= 0
-                            ? 'text-emerald-300'
-                            : 'text-red-300'
-                        }`}
-                      >
-                        <TrophyIcon className="w-3.5 h-3.5" />
-                        {replay.result.trophyDelta >= 0
-                          ? `+${replay.result.trophyDelta}`
-                          : replay.result.trophyDelta}
                       </span>
                     </div>
 

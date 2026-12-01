@@ -1,5 +1,6 @@
 import React from 'react';
 import {
+  Boxes,
   Check,
   EyeOff,
   LayoutGrid,
@@ -8,7 +9,7 @@ import {
   RotateCcw,
   X,
 } from 'lucide-react';
-import { BUILDING_CATALOG } from '../game/catalog';
+import { BUILDING_CATALOG, GRID_SIZE } from '../game/catalog';
 import { ElixirIcon, GemIcon, GoldIcon } from '../game/svgIcons';
 import type { BuildingType, VillageState } from '../game/types';
 import {
@@ -27,6 +28,7 @@ interface VillageEditBarProps {
   onHideAll: () => void;
   onHideSelected: (buildingId: string) => void;
   onRestoreOriginal: () => void;
+  onAutoTileAll?: () => void;
   onCancel: () => void;
   onSave: () => void;
   onSelectTrayType: (type: BuildingType) => void;
@@ -47,6 +49,7 @@ export const VillageEditBar: React.FC<VillageEditBarProps> = ({
   onHideAll,
   onHideSelected,
   onRestoreOriginal,
+  onAutoTileAll,
   onCancel,
   onSave,
   onSelectTrayType,
@@ -63,6 +66,7 @@ export const VillageEditBar: React.FC<VillageEditBarProps> = ({
   const stashedCount = totalCount - placedCount;
   const allHidden = placedCount === 0;
   const canSave = stashedCount === 0;
+  const currentMapSize = editState.mapSize ?? village.mapSize ?? GRID_SIZE;
 
   const selectedEntry = editState.selectedId
     ? editState.entries.find((e) => e.placed && e.id === editState.selectedId) ?? null
@@ -91,9 +95,27 @@ export const VillageEditBar: React.FC<VillageEditBarProps> = ({
                 <span className={stashedCount > 0 ? 'text-amber-300 font-bold' : 'text-emerald-300 font-bold'}>
                   {stashedCount > 0 ? `暂存 ${stashedCount} 座` : '全部已就位'}
                 </span>
+                <span aria-hidden="true">·</span>
+                <span className="text-sky-300 font-bold">
+                  {currentMapSize}×{currentMapSize}
+                </span>
               </div>
             </div>
           </div>
+
+          <button
+            type="button"
+            data-testid="edit-auto-tile-btn"
+            onClick={(e) => {
+              e.currentTarget.blur();
+              onAutoTileAll?.();
+            }}
+            className="clash-btn min-h-[40px] px-3.5 py-2 rounded-xl bg-gradient-to-b from-amber-500 to-amber-700 border border-amber-950 text-white text-xs font-extrabold flex items-center gap-1.5 cursor-pointer whitespace-nowrap shadow-[0_2px_0_#451a03]"
+            title="一键微调全部建筑位置，消除重叠、确保轻松点选并自动按建筑数量扩展地图"
+          >
+            <Boxes className="w-4 h-4 text-amber-200 shrink-0" />
+            <span>一键平铺·扩图</span>
+          </button>
 
           <button
             type="button"

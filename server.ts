@@ -15,6 +15,10 @@ import {
   uploadWechatMiniGame,
   WechatUploadError,
 } from './scripts/upload-wechat.mjs';
+import {
+  createDomesticOnlineRouter,
+  createDomesticOnlineService,
+} from './server/domesticOnlineService';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -53,6 +57,9 @@ function readPackageVersion(): string {
 async function createApp() {
   const app = express();
   app.use(express.json({ limit: '1mb' }));
+
+  const domesticOnlineService = createDomesticOnlineService();
+  app.use('/api', createDomesticOnlineRouter(domesticOnlineService));
 
   app.get('/api/wechat/status', (_req: Request, res: Response) => {
     const bundle = inspectWechatBundle();

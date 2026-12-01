@@ -21,6 +21,7 @@ interface BattleReplayHUDProps {
   onRestart: () => void;
   onSeek: (targetSec: number) => void;
   onExitReplay: () => void;
+  exitLabel?: string;
   onToggleMute: () => void;
   onOpenSettings: () => void;
 }
@@ -41,6 +42,7 @@ export const BattleReplayHUD: React.FC<BattleReplayHUDProps> = ({
   onRestart,
   onSeek,
   onExitReplay,
+  exitLabel = '返回村庄',
   onToggleMute,
   onOpenSettings,
 }) => {
@@ -72,11 +74,19 @@ export const BattleReplayHUD: React.FC<BattleReplayHUDProps> = ({
         </div>
 
         <div className="flex flex-col items-center px-5 py-2 rounded-2xl bg-[#2a1c11]/94 border-2 border-amber-500 shadow-[0_4px_0_#140c06]">
-          <div className="flex items-center gap-1.5">
-            {[1, 2, 3].map((s) => (
-              <StarIcon key={s} filled={battle.stars >= s} className="w-6 h-6" />
-            ))}
-          </div>
+          {battle.isTroopBattleMode ? (
+            <div className="flex items-center gap-2 text-sm font-black tabular-nums">
+              <span className="text-sky-300">蓝方 👑 {battle.crPlayerCrowns ?? 0}</span>
+              <span className="text-amber-300/60">:</span>
+              <span className="text-rose-300">{battle.crEnemyCrowns ?? 0} 👑 红方</span>
+            </div>
+          ) : (
+            <div className="flex items-center gap-1.5">
+              {[1, 2, 3].map((s) => (
+                <StarIcon key={s} filled={battle.stars >= s} className="w-6 h-6" />
+              ))}
+            </div>
+          )}
           <div className="text-base font-extrabold text-amber-100 tabular-nums mt-0.5">
             摧毁度 {battle.destructionPercent}%
           </div>
@@ -103,34 +113,41 @@ export const BattleReplayHUD: React.FC<BattleReplayHUDProps> = ({
             className="clash-btn h-10 px-3.5 rounded-xl bg-gradient-to-b from-emerald-500 to-emerald-700 border-2 border-emerald-950 shadow-[0_4px_0_#064e3b] text-white text-xs font-extrabold flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
           >
             <ArrowLeft className="w-4 h-4" />
-            返回村庄
+            {exitLabel}
           </button>
 
-          <button
-            type="button"
-            tabIndex={-1}
-            aria-label={muted ? '取消静音' : '静音'}
-            onClick={(e) => {
-              e.currentTarget.blur();
-              onToggleMute();
-            }}
-            className="clash-btn w-10 h-10 rounded-xl bg-[#2a1c11]/94 border-2 border-[#7c5329] text-amber-100 flex items-center justify-center cursor-pointer"
+          <div
+            aria-label="回放系统控制"
+            className="flex items-center gap-0.5 p-1 rounded-xl bg-[#2a1c11]/94 border-2 border-[#7c5329] shadow-[0_4px_0_#140c06]"
           >
-            {muted ? <VolumeX className="w-5 h-5" /> : <Volume2 className="w-5 h-5" />}
-          </button>
+            <button
+              type="button"
+              tabIndex={-1}
+              aria-label={muted ? '取消静音' : '静音'}
+              onClick={(e) => {
+                e.currentTarget.blur();
+                onToggleMute();
+              }}
+              className="w-8 h-8 rounded-lg hover:bg-white/10 text-amber-100 flex items-center justify-center cursor-pointer transition-colors"
+            >
+              {muted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
+            </button>
 
-          <button
-            type="button"
-            tabIndex={-1}
-            aria-label="打开设置"
-            onClick={(e) => {
-              e.currentTarget.blur();
-              onOpenSettings();
-            }}
-            className="clash-btn w-10 h-10 rounded-xl bg-[#2a1c11]/94 border-2 border-[#7c5329] text-amber-100 flex items-center justify-center cursor-pointer"
-          >
-            <Settings className="w-5 h-5" />
-          </button>
+            <div className="w-px h-5 bg-amber-200/15" aria-hidden="true" />
+
+            <button
+              type="button"
+              tabIndex={-1}
+              aria-label="打开设置"
+              onClick={(e) => {
+                e.currentTarget.blur();
+                onOpenSettings();
+              }}
+              className="w-8 h-8 rounded-lg hover:bg-white/10 text-amber-100 flex items-center justify-center cursor-pointer transition-colors"
+            >
+              <Settings className="w-4 h-4" />
+            </button>
+          </div>
         </div>
       </div>
 
@@ -174,7 +191,7 @@ export const BattleReplayHUD: React.FC<BattleReplayHUDProps> = ({
               className="clash-btn h-10 px-4 rounded-xl bg-gradient-to-b from-emerald-500 to-emerald-700 border-2 border-emerald-950 text-white text-xs font-extrabold flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
             >
               <ArrowLeft className="w-4 h-4" />
-              返回村庄
+              {exitLabel}
             </button>
           </div>
         </div>

@@ -1,5 +1,5 @@
 import React, { useEffect } from 'react';
-import { UploadCloud } from 'lucide-react';
+import { ShieldCheck, UploadCloud } from 'lucide-react';
 import { GAME_ICON_URL } from '../game/gameIconAsset';
 
 interface TitleScreenProps {
@@ -7,6 +7,8 @@ interface TitleScreenProps {
   onOpenWechatPublish?: () => void;
   isPublishOpen?: boolean;
   hasSavedProgress: boolean;
+  isWechatLinked?: boolean;
+  wechatNickname?: string | null;
 }
 
 export const TitleScreen: React.FC<TitleScreenProps> = ({
@@ -14,6 +16,8 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
   onOpenWechatPublish,
   isPublishOpen = false,
   hasSavedProgress,
+  isWechatLinked = false,
+  wechatNickname,
 }) => {
   useEffect(() => {
     const handleKey = (e: KeyboardEvent) => {
@@ -48,6 +52,17 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
 
       {/* Top/Left Complementary Negative Space Lockup */}
       <div className="relative z-10 flex flex-col items-start justify-center flex-1 px-8 sm:px-16 max-w-2xl">
+        {/* WeChat Linked Status Badge */}
+        {isWechatLinked && (
+          <div
+            data-testid="wechat-linked-title-badge"
+            className="inline-flex items-center gap-2 rounded-xl bg-emerald-950/85 border-2 border-emerald-500/80 px-4 py-2 text-emerald-200 text-xs font-extrabold shadow-[0_4px_16px_rgba(16,185,129,0.25)] mb-4 animate-fadeIn"
+          >
+            <ShieldCheck className="w-4 h-4 text-emerald-400 shrink-0" />
+            <span>微信账号已成功连通绑定 {wechatNickname ? `(${wechatNickname})` : ''} · 云端村庄数据持久化</span>
+          </div>
+        )}
+
         <div className="flex items-center gap-4 sm:gap-5 mb-5">
           <img
             src={GAME_ICON_URL}

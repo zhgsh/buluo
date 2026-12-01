@@ -1,10 +1,23 @@
-import { createInitialVillage, TROOP_CATALOG } from './catalog';
-import { createBattleState, deployCardAt, finalizeBattle, stepBattle, type VFXPools } from './battleLogic';
+import { createInitialVillage, SPELL_CATALOG, TROOP_CATALOG } from './catalog';
+import {
+  activateBattleWarCry,
+  activateHeroKingAbility,
+  activateHeroQueenAbility,
+  activateDualHeroSynergy,
+  createBattleState,
+  deployCardAt,
+  finalizeBattle,
+  launchBattleFlare,
+  playClashRoyaleCardAt,
+  stepBattle,
+  type VFXPools,
+} from './battleLogic';
 import { sound } from './sound';
 import type {
   BattleReplay,
   BattleReplayEvent,
   BattleState,
+  HeroType,
   SpellType,
   TroopType,
   VillageState,
@@ -36,8 +49,20 @@ export function buildReplayFromBattle(
     targetTH: battle.targetTH,
     isCampaign: battle.isCampaign,
     campaignStageId: battle.campaignStageId,
+    isFriendlyChallenge: Boolean(battle.isFriendlyChallenge),
+    isClanWar: Boolean(battle.isClanWar),
+    clanWarTargetId: battle.clanWarTargetId,
+    clanWarTargetRank: battle.clanWarTargetRank,
+    isTrial: Boolean(battle.isTrial),
+    trialStageId: battle.trialStageId,
+    trialModifier: battle.trialModifier,
+    trialBlessing: battle.trialBlessing,
+    equippedRelicId: battle.equippedRelicId,
+    equippedRelicLevel: battle.equippedRelicLevel,
     rewardGold: battle.totalLootGold,
     rewardElixir: battle.totalLootElixir,
+    rewardDarkElixir: battle.totalLootDarkElixir ?? 0,
+    rewardRelicShards: result.rewardRelicShards,
     exactDurationSec: Number(battle.elapsedSec.toFixed(4)),
     endedEarly: Boolean(battle.endedEarly),
     layout: battle.initialLayout.map((item) => ({ ...item })),
@@ -45,6 +70,20 @@ export function buildReplayFromBattle(
     initialReinforcements: { ...battle.initialReinforcements },
     initialSpells: { ...battle.initialSpells },
     initialTroopLevels: battle.troopLevels ? { ...battle.troopLevels } : undefined,
+    initialSpellLevels: battle.spellLevels ? { ...battle.spellLevels } : undefined,
+    heroKingLevel: battle.hasHeroKing ? (battle.heroKingLevel ?? 1) : undefined,
+    heroQueenLevel: battle.hasHeroQueen ? (battle.heroQueenLevel ?? 1) : undefined,
+    heroEquipment: battle.heroEquipment
+      ? {
+          unlockedEquipment: { ...battle.heroEquipment.unlockedEquipment },
+          equippedKing: battle.heroEquipment.equippedKing
+            ? { ...battle.heroEquipment.equippedKing }
+            : undefined,
+          equippedQueen: battle.heroEquipment.equippedQueen
+            ? { ...battle.heroEquipment.equippedQueen }
+            : undefined,
+        }
+      : undefined,
     events: battle.replayEvents.map((ev) => ({ ...ev })),
     result: {
       ...result,
@@ -54,6 +93,11 @@ export function buildReplayFromBattle(
         : undefined,
       spellsUsed: { ...result.spellsUsed },
     },
+    isSymmetricClashArena: Boolean(battle.isSymmetricClashArena),
+    isTroopBattleMode: Boolean(battle.isTroopBattleMode),
+    troopBattleStageId: battle.troopBattleStageId,
+    troopBattleArmy: battle.troopBattleArmy ? battle.troopBattleArmy.map((a) => ({ ...a })) : undefined,
+    crDeck: battle.crInitialDeck ? battle.crInitialDeck.map((c) => ({ ...c })) : undefined,
   };
 }
 
@@ -74,8 +118,25 @@ export function deleteBattleReplay(
 }
 
 export function formatReplayEventLabel(event: BattleReplayEvent): string {
+  if (event.kind === 'hero') {
+    const heroName = event.type === 'archer_queen' ? '弓箭女皇' : '野蛮人之王';
+    return `${heroName} (${event.gx.toFixed(1)}, ${event.gy.toFixed(1)})`;
+  }
+  if (event.kind === 'hero_ability') {
+    const abName = event.type === 'archer_queen' ? '★ 皇家披风！' : '★ 铁拳出击！';
+    return `${abName} (${event.gx.toFixed(1)}, ${event.gy.toFixed(1)})`;
+  }
+  if (event.kind === 'flare') {
+    return `🎯 集火信号弹 (${event.gx.toFixed(1)}, ${event.gy.toFixed(1)})`;
+  }
+  if (event.kind === 'warcry') {
+    return '📣 全军战吼（狂暴+护盾）';
+  }
+  if (event.kind === 'dual_synergy') {
+    return '⚔️ 王权风暴 · 审判誓约';
+  }
   if (event.kind === 'spell') {
-    const label = event.type === 'heal' ? '治疗法术' : '狂暴法术';
+    const label = SPELL_CATALOG[event.type as SpellType]?.name ?? event.type;
     return `${label} (${event.gx.toFixed(1)}, ${event.gy.toFixed(1)})`;
   }
   const troopName = TROOP_CATALOG[event.type as TroopType]?.name ?? event.type;
@@ -90,12 +151,16 @@ export function createReplayPlayback(
   const baseVillage = createInitialVillage();
   const syntheticVillage: VillageState = {
     ...baseVillage,
-    army: { ...replay.initialTroops },
+    army: { ...baseVillage.army, ...replay.initialTroops },
     clanReinforcements: { ...replay.initialReinforcements },
-    spells: { ...replay.initialSpells },
+    spells: { ...baseVillage.spells, ...replay.initialSpells },
     troopLevels: replay.initialTroopLevels
       ? { ...baseVillage.troopLevels, ...replay.initialTroopLevels }
       : baseVillage.troopLevels,
+    spellLevels: replay.initialSpellLevels
+      ? { ...baseVillage.spellLevels, ...replay.initialSpellLevels }
+      : baseVillage.spellLevels,
+    heroEquipment: replay.heroEquipment,
   };
 
   const battle = createBattleState({
@@ -103,11 +168,49 @@ export function createReplayPlayback(
     targetTH: replay.targetTH,
     isCampaign: replay.isCampaign,
     campaignStageId: replay.campaignStageId,
+    isFriendlyChallenge: replay.isFriendlyChallenge,
+    isClanWar: replay.isClanWar,
+    clanWarTargetId: replay.clanWarTargetId,
+    clanWarTargetRank: replay.clanWarTargetRank,
+    isTrial: replay.isTrial,
+    trialStageId: replay.trialStageId,
+    trialModifier: replay.trialModifier,
+    trialBlessing: replay.trialBlessing,
+    equippedRelicId: replay.equippedRelicId,
+    equippedRelicLevel: replay.equippedRelicLevel,
     rewardGold: replay.rewardGold,
     rewardElixir: replay.rewardElixir,
+    rewardDarkElixir: replay.rewardDarkElixir ?? 0,
     layout: replay.layout,
     playerVillage: syntheticVillage,
+    isSymmetricClashArena: replay.isSymmetricClashArena,
+    isTroopBattleMode: replay.isTroopBattleMode,
+    troopBattleStageId: replay.troopBattleStageId,
+    troopBattleArmy: replay.troopBattleArmy,
+    crDeck: replay.crDeck,
   });
+
+  if (
+    replay.result?.heroKingDeployed ||
+    replay.heroKingLevel !== undefined ||
+    replay.events.some(
+      (e) => (e.kind === 'hero' || e.kind === 'hero_ability') && e.type === 'barbarian_king'
+    )
+  ) {
+    battle.hasHeroKing = true;
+    battle.heroKingLevel = replay.heroKingLevel ?? 1;
+  }
+
+  if (
+    replay.result?.heroQueenDeployed ||
+    replay.heroQueenLevel !== undefined ||
+    replay.events.some(
+      (e) => (e.kind === 'hero' || e.kind === 'hero_ability') && e.type === 'archer_queen'
+    )
+  ) {
+    battle.hasHeroQueen = true;
+    battle.heroQueenLevel = replay.heroQueenLevel ?? 1;
+  }
 
   // Skip scouting wait during replay playback so timeline aligns with elapsed combat clock
   battle.phase = 'fighting';
@@ -162,12 +265,33 @@ export function stepReplayPlayback(
       if (playback.battle.elapsedSec + 1e-6 < ev.timeSec) {
         break;
       }
-      if (ev.kind === 'spell') {
+      let res: { deployed: boolean; reason?: string };
+      if (ev.handIndex !== undefined && playback.battle.isTroopBattleMode) {
+        res = playClashRoyaleCardAt(playback.battle, ev.handIndex, ev.gx, ev.gy, pools);
+      } else if (ev.kind === 'flare') {
+        res = launchBattleFlare(playback.battle, ev.gx, ev.gy, pools);
+      } else if (ev.kind === 'warcry') {
+        res = activateBattleWarCry(playback.battle, pools, true);
+      } else if (ev.kind === 'dual_synergy') {
+        const synRes = activateDualHeroSynergy(playback.battle, pools, true);
+        res = { deployed: synRes.activated, reason: synRes.reason };
+      } else if (ev.kind === 'spell') {
         playback.battle.selectedCard = { kind: 'spell', type: ev.type as SpellType };
+        res = deployCardAt(playback.battle, ev.gx, ev.gy, pools);
+      } else if (ev.kind === 'hero') {
+        const heroType: HeroType =
+          ev.type === 'archer_queen' ? 'archer_queen' : 'barbarian_king';
+        playback.battle.selectedCard = { kind: 'hero', heroType };
+        res = deployCardAt(playback.battle, ev.gx, ev.gy, pools);
+      } else if (ev.kind === 'hero_ability') {
+        res =
+          ev.type === 'archer_queen'
+            ? activateHeroQueenAbility(playback.battle, pools)
+            : activateHeroKingAbility(playback.battle, pools);
       } else {
         playback.battle.selectedCard = { kind: ev.kind, type: ev.type as TroopType };
+        res = deployCardAt(playback.battle, ev.gx, ev.gy, pools);
       }
-      const res = deployCardAt(playback.battle, ev.gx, ev.gy, pools);
       playback.cursor += 1;
       if (res.deployed) {
         playback.recentEvent = ev;

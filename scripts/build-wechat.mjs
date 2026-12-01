@@ -129,6 +129,9 @@ export async function buildWechatMiniGame({ quiet = false, appid = '' } = {}) {
     publicPath: '',
     define: {
       'process.env.NODE_ENV': '"production"',
+      __WECHAT_SERVER_URL__: JSON.stringify(
+        (process.env.WECHAT_SERVER_URL || process.env.APP_URL || '').trim()
+      ),
     },
   });
 
@@ -172,12 +175,9 @@ export async function buildWechatMiniGame({ quiet = false, appid = '' } = {}) {
       preloadBackgroundData: false,
       minified: true,
       newFeature: false,
-      coverView: true,
       autoAudits: false,
-      showShadowRootInWxmlPanel: true,
       scopeDataCheck: false,
       checkInvalidKey: true,
-      checkSiteMap: true,
       uploadWithSourceMap: true,
       compileHotReLoad: false,
       babelSetting: {
@@ -190,6 +190,7 @@ export async function buildWechatMiniGame({ quiet = false, appid = '' } = {}) {
     libVersion: '3.4.0',
     appid: resolvedAppId,
     projectname: 'clash-of-realms-wechat',
+    isGameTourist: resolvedAppId === 'touristappid',
     condition: {},
   };
   fs.writeFileSync(
@@ -214,15 +215,50 @@ npm run upload:wechat -- --version 1.0.0 --desc "正式发布版本"
 4. 点击 **编译 / 预览 / 上传** 即可提交审核发布（横屏模式 \`deviceOrientation: "landscape"\`）。
 
 ## 已包含内容
-- \`game.js\`：纯原生 Canvas 2D + 触摸交互引擎（无 DOM 依赖，支持单指拖拽、双指缩放、建造/移动/升级、练兵与法术、模拟部落联盟与援军、每日任务、战斗与增援部署、\`wx.setStorageSync\` 本地存档、\`wx.createWebAudioContext\` 音效与循环背景音乐、微信转发分享）。
-- \`game.json\`：横屏小游戏配置。
+- \`game.js\`：纯原生 Canvas 2D + 触摸交互引擎（零 DOM 依赖）：
+  - 村庄建造、移动、升级、建筑商店、金币/圣水/暗黑重油一键收集、工人与宝石加速；
+  - 双英雄系统（野蛮人之王 & 弓箭手女王祭坛、休眠切换、宝石恢复、战中大招狂暴/隐身）；
+  - 实验室科技升级、双兵营/法术工厂练兵配药与一键重训、模拟部落联盟增援；
+  - 联机掠夺、战役关卡、友谊挑战、暗夜来袭波次防守（含战术闪电/防御超频/紧急修复/民兵支援技能）；
+  - 5v5 部落战系统（备战侦察敌方阵型、战斗日两次实战掠夺、实时战况日志与「观看回放」）；
+  - 战斗回放影院（倍速播放/暂停/进度条）、每日任务、\`wx.setStorageSync\` 本地存档、\`wx.createWebAudioContext\` 音效与背景音乐、横屏自适应与微信转发/朋友圈分享。
+- \`game.json\`：横屏小游戏配置（\`deviceOrientation: "landscape"\`）。
 - \`project.config.json\`：微信开发者工具工程配置（\`compileType: "game"\`）。
-- \`assets/sprites/*.png\`：全套建筑与兵种透明精灵贴图。
+- \`assets/sprites/*.png\`：建筑与兵种透明精灵贴图。
 `;
   fs.writeFileSync(path.join(WECHAT_OUT_DIR, 'README.md'), readme, 'utf8');
 
+  // Validate compiled artifacts
+  const gameJsPath = path.join(WECHAT_OUT_DIR, 'game.js');
+  const gameJsonPath = path.join(WECHAT_OUT_DIR, 'game.json');
+  const projectConfigPath = path.join(WECHAT_OUT_DIR, 'project.config.json');
+
+  const gameJsStat = fs.existsSync(gameJsPath) ? fs.statSync(gameJsPath) : null;
+  if (!gameJsStat || gameJsStat.size < 1024) {
+    throw new Error('[build:wechat] Invalid output: dist-wechat/game.js is missing or unexpectedly small.');
+  }
+
+  try {
+    const parsedGameJson = JSON.parse(fs.readFileSync(gameJsonPath, 'utf8'));
+    if (parsedGameJson.deviceOrientation !== 'landscape') {
+      throw new Error('deviceOrientation must be landscape');
+    }
+    const parsedProjJson = JSON.parse(fs.readFileSync(projectConfigPath, 'utf8'));
+    if (parsedProjJson.compileType !== 'game') {
+      throw new Error('compileType must be game');
+    }
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    throw new Error(`[build:wechat] Invalid WeChat config JSON: ${msg}`);
+  }
+
   const inspection = inspectWechatBundle(WECHAT_OUT_DIR);
   const totalMb = (inspection.totalBytes / (1024 * 1024)).toFixed(2);
+  if (!inspection.withinMainLimit) {
+    throw new Error(
+      `[build:wechat] Bundle exceeds WeChat 4MB main package limit (${totalMb} MB / ${(WECHAT_MAIN_PACKAGE_LIMIT_BYTES / (1024 * 1024)).toFixed(2)} MB).`
+    );
+  }
 
   if (!quiet) {
     console.log(

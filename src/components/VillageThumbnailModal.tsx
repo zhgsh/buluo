@@ -92,7 +92,7 @@ export const VillageThumbnailModal: React.FC<VillageThumbnailModalProps> = ({
               分辨率：{thumbnail.width}×{thumbnail.height} PNG
             </span>
             <span>
-              资源建筑 {thumbnail.stats.resourcesCount} · 装饰 {thumbnail.stats.decorationsCount} · 奖杯 {thumbnail.stats.trophies}
+              资源建筑 {thumbnail.stats.resourcesCount} · 装饰 {thumbnail.stats.decorationsCount}
             </span>
           </div>
 

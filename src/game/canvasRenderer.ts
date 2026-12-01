@@ -1,4 +1,12 @@
-import { BUILDING_CATALOG, GRID_SIZE, SPELL_CATALOG, TROOP_CATALOG } from './catalog';
+import {
+  BUILDING_CATALOG,
+  getBuildingLevelStats,
+  GRID_SIZE,
+  isHiddenDefenseType,
+  isTrapBuildingType,
+  SPELL_CATALOG,
+  TROOP_CATALOG,
+} from './catalog';
 import { getBuildingSprite, preloadBuildingSprites } from './buildingAssets';
 import { getTroopSprite, preloadTroopSprites } from './troopAssets';
 import {
@@ -10,12 +18,19 @@ import {
   worldToScreen,
 } from './isoMath';
 import { isDefenseBuilding, VFXPools } from './battleLogic';
-import { type EditModeState, getEditPlacedBuildings } from './villageLogic';
+import {
+  type EditModeState,
+  getEditPlacedBuildings,
+  getResourceCaps,
+  isResourceNearCapacity,
+} from './villageLogic';
 import type {
   BattleBuilding,
   BattleState,
   BattleTroop,
   BuildingType,
+  EliteGoblinKind,
+  HeroType,
   PlacedBuilding,
   TroopType,
   VillageState,
@@ -30,29 +45,35 @@ interface SceneryProp {
   seed: number;
 }
 
-const SCENERY_PROPS: SceneryProp[] = (() => {
+const SCENERY_PROPS_CACHE = new Map<number, SceneryProp[]>();
+
+function getSceneryProps(mapSize = GRID_SIZE): SceneryProp[] {
+  const cached = SCENERY_PROPS_CACHE.get(mapSize);
+  if (cached) return cached;
+
   const props: SceneryProp[] = [];
   let s = 42;
   const rand = () => {
     s = (s * 1664525 + 1013904223) >>> 0;
     return s / 4294967296;
   };
-  for (let i = 0; i < 28; i++) {
+  const count = Math.max(28, Math.round((mapSize / GRID_SIZE) * 28));
+  for (let i = 0; i < count; i++) {
     const side = i % 4;
     let gx = 0;
     let gy = 0;
     if (side === 0) {
       gx = -5.5 + rand() * 3.5;
-      gy = -2 + rand() * (GRID_SIZE + 4);
+      gy = -2 + rand() * (mapSize + 4);
     } else if (side === 1) {
-      gx = GRID_SIZE + 2 + rand() * 3.5;
-      gy = -2 + rand() * (GRID_SIZE + 4);
+      gx = mapSize + 2 + rand() * 3.5;
+      gy = -2 + rand() * (mapSize + 4);
     } else if (side === 2) {
-      gx = -2 + rand() * (GRID_SIZE + 4);
+      gx = -2 + rand() * (mapSize + 4);
       gy = -5.5 + rand() * 3.5;
     } else {
-      gx = -2 + rand() * (GRID_SIZE + 4);
-      gy = GRID_SIZE + 2 + rand() * 3.5;
+      gx = -2 + rand() * (mapSize + 4);
+      gy = mapSize + 2 + rand() * 3.5;
     }
     const r = rand();
     props.push({
@@ -63,8 +84,11 @@ const SCENERY_PROPS: SceneryProp[] = (() => {
       seed: rand() * Math.PI * 2,
     });
   }
+  SCENERY_PROPS_CACHE.set(mapSize, props);
   return props;
-})();
+}
+
+const SCENERY_PROPS: SceneryProp[] = getSceneryProps(GRID_SIZE);
 
 function drawIsoDiamond(
   ctx: CanvasRenderingContext2D,
@@ -82,6 +106,32 @@ function drawIsoDiamond(
   ctx.lineTo(p1.x, p1.y);
   ctx.lineTo(p2.x, p2.y);
   ctx.lineTo(p3.x, p3.y);
+  ctx.closePath();
+}
+
+function drawRoundRect(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  r: number | [number, number, number, number]
+) {
+  const [tl, tr, br, bl] = Array.isArray(r) ? r : [r, r, r, r];
+  const clamp = (val: number) => Math.max(0, Math.min(val, w / 2, h / 2));
+  const cTl = clamp(tl);
+  const cTr = clamp(tr);
+  const cBr = clamp(br);
+  const cBl = clamp(bl);
+  ctx.moveTo(x + cTl, y);
+  ctx.lineTo(x + w - cTr, y);
+  ctx.quadraticCurveTo(x + w, y, x + w, y + cTr);
+  ctx.lineTo(x + w, y + h - cBr);
+  ctx.quadraticCurveTo(x + w, y + h, x + w - cBr, y + h);
+  ctx.lineTo(x + cBl, y + h);
+  ctx.quadraticCurveTo(x, y + h, x, y + h - cBl);
+  ctx.lineTo(x, y + cTl);
+  ctx.quadraticCurveTo(x, y, x + cTl, y);
   ctx.closePath();
 }
 
@@ -139,14 +189,14 @@ function drawIsoPrism(
   ctx.stroke();
 }
 
-function drawTerrain(ctx: CanvasRenderingContext2D, timeSec: number) {
+function drawTerrain(ctx: CanvasRenderingContext2D, timeSec: number, mapSize = GRID_SIZE) {
   // Outer forest meadow
-  drawIsoDiamond(ctx, -10, -10, GRID_SIZE + 20, GRID_SIZE + 20);
+  drawIsoDiamond(ctx, -10, -10, mapSize + 20, mapSize + 20);
   ctx.fillStyle = '#3b6a23';
   ctx.fill();
 
-  // Subtle river along bottom-right edge (gx > GRID_SIZE + 5)
-  drawIsoDiamond(ctx, GRID_SIZE + 5.2, -10, 4.5, GRID_SIZE + 20);
+  // Subtle river along bottom-right edge (gx > mapSize + 5)
+  drawIsoDiamond(ctx, mapSize + 5.2, -10, 4.5, mapSize + 20);
   ctx.fillStyle = '#2589bd';
   ctx.fill();
 
@@ -154,28 +204,28 @@ function drawTerrain(ctx: CanvasRenderingContext2D, timeSec: number) {
   ctx.strokeStyle = 'rgba(186, 230, 253, 0.45)';
   ctx.lineWidth = 2;
   for (let i = 0; i < 8; i++) {
-    const wy = ((i * 4.5 + timeSec * 1.4) % (GRID_SIZE + 14)) - 7;
-    const a = gridToWorld(GRID_SIZE + 6.4, wy);
-    const b = gridToWorld(GRID_SIZE + 6.4, wy + 1.8);
+    const wy = ((i * 4.5 + timeSec * 1.4) % (mapSize + 14)) - 7;
+    const a = gridToWorld(mapSize + 6.4, wy);
+    const b = gridToWorld(mapSize + 6.4, wy + 1.8);
     ctx.beginPath();
     ctx.moveTo(a.x, a.y);
     ctx.lineTo(b.x, b.y);
     ctx.stroke();
   }
 
-  // Playable 28x28 clearing with subtle border
-  drawIsoDiamond(ctx, -0.35, -0.35, GRID_SIZE + 0.7, GRID_SIZE + 0.7);
+  // Playable clearing with subtle border
+  drawIsoDiamond(ctx, -0.35, -0.35, mapSize + 0.7, mapSize + 0.7);
   ctx.fillStyle = '#4c7c2c';
   ctx.fill();
 
-  drawIsoDiamond(ctx, 0, 0, GRID_SIZE, GRID_SIZE);
+  drawIsoDiamond(ctx, 0, 0, mapSize, mapSize);
   ctx.fillStyle = '#68a63c';
   ctx.fill();
 
   // Checkerboard grass subtle tiles (batched in a single path for 60fps performance)
   ctx.beginPath();
-  for (let x = 0; x < GRID_SIZE; x += 2) {
-    for (let y = 0; y < GRID_SIZE; y += 2) {
+  for (let x = 0; x < mapSize; x += 2) {
+    for (let y = 0; y < mapSize; y += 2) {
       if (((x + y) / 2) % 2 === 0) {
         const p0 = gridToWorld(x, y);
         const p1 = gridToWorld(x + 2, y);
@@ -194,14 +244,14 @@ function drawTerrain(ctx: CanvasRenderingContext2D, timeSec: number) {
 
   // Subtle grid lines (batched in a single path)
   ctx.beginPath();
-  for (let i = 0; i <= GRID_SIZE; i += 2) {
+  for (let i = 0; i <= mapSize; i += 2) {
     const a = gridToWorld(i, 0);
-    const b = gridToWorld(i, GRID_SIZE);
+    const b = gridToWorld(i, mapSize);
     ctx.moveTo(a.x, a.y);
     ctx.lineTo(b.x, b.y);
 
     const c = gridToWorld(0, i);
-    const d = gridToWorld(GRID_SIZE, i);
+    const d = gridToWorld(mapSize, i);
     ctx.moveTo(c.x, c.y);
     ctx.lineTo(d.x, d.y);
   }
@@ -210,7 +260,7 @@ function drawTerrain(ctx: CanvasRenderingContext2D, timeSec: number) {
   ctx.stroke();
 
   // Clearing perimeter edge stroke
-  drawIsoDiamond(ctx, 0, 0, GRID_SIZE, GRID_SIZE);
+  drawIsoDiamond(ctx, 0, 0, mapSize, mapSize);
   ctx.strokeStyle = 'rgba(254, 240, 138, 0.28)';
   ctx.lineWidth = 2;
   ctx.stroke();
@@ -299,9 +349,13 @@ const SPRITE_FIT: Record<
   army_camp: { maxW: 206, maxH: 185, bottomInset: 5, topAnchorOffset: 88 },
   gold_mine: { maxW: 152, maxH: 148, bottomInset: 4, topAnchorOffset: 84 },
   elixir_collector: { maxW: 144, maxH: 150, bottomInset: 4, topAnchorOffset: 86 },
+  dark_elixir_drill: { maxW: 146, maxH: 152, bottomInset: 4, topAnchorOffset: 86 },
   gold_storage: { maxW: 148, maxH: 140, bottomInset: 4, topAnchorOffset: 78 },
   elixir_storage: { maxW: 146, maxH: 145, bottomInset: 4, topAnchorOffset: 82 },
+  dark_elixir_storage: { maxW: 146, maxH: 142, bottomInset: 4, topAnchorOffset: 80 },
   barracks: { maxW: 154, maxH: 154, bottomInset: 4, topAnchorOffset: 88 },
+  dark_barracks: { maxW: 150, maxH: 150, bottomInset: 4, topAnchorOffset: 86 },
+  laboratory: { maxW: 158, maxH: 158, bottomInset: 4, topAnchorOffset: 90 },
   spell_factory: { maxW: 152, maxH: 154, bottomInset: 4, topAnchorOffset: 88 },
   clan_castle: { maxW: 174, maxH: 186, bottomInset: 4, topAnchorOffset: 98 },
   cannon: { maxW: 140, maxH: 132, bottomInset: 4, topAnchorOffset: 74 },
@@ -309,11 +363,18 @@ const SPRITE_FIT: Record<
   mortar: { maxW: 142, maxH: 138, bottomInset: 4, topAnchorOffset: 78 },
   air_defense: { maxW: 142, maxH: 145, bottomInset: 4, topAnchorOffset: 82 },
   wizard_tower: { maxW: 122, maxH: 170, bottomInset: 3, topAnchorOffset: 112 },
+  hidden_tesla: { maxW: 112, maxH: 144, bottomInset: 4, topAnchorOffset: 88 },
   builders_hut: { maxW: 102, maxH: 102, bottomInset: 3, topAnchorOffset: 68 },
   wall: { maxW: 44, maxH: 58, bottomInset: 2, topAnchorOffset: 44 },
+  bomb: { maxW: 46, maxH: 46, bottomInset: 2, topAnchorOffset: 38 },
+  spring_trap: { maxW: 50, maxH: 44, bottomInset: 2, topAnchorOffset: 32 },
+  giant_bomb: { maxW: 94, maxH: 88, bottomInset: 3, topAnchorOffset: 62 },
+  air_bomb: { maxW: 50, maxH: 54, bottomInset: 2, topAnchorOffset: 46 },
   flag: { maxW: 52, maxH: 88, bottomInset: 2, topAnchorOffset: 76 },
   flower_bed: { maxW: 56, maxH: 54, bottomInset: 2, topAnchorOffset: 42 },
   statue: { maxW: 112, maxH: 128, bottomInset: 4, topAnchorOffset: 94 },
+  barbarian_king_altar: { maxW: 172, maxH: 164, bottomInset: 5, topAnchorOffset: 92 },
+  archer_queen_altar: { maxW: 172, maxH: 164, bottomInset: 5, topAnchorOffset: 92 },
 };
 
 function drawBuildingVisual(
@@ -333,6 +394,12 @@ function drawBuildingVisual(
     upgradeProgress?: number;
     selected?: boolean;
     storedResource?: number;
+    storageNearCapacity?: boolean;
+    isVillageView?: boolean;
+    frozenTimer?: number;
+    stunTimer?: number;
+    triggered?: boolean;
+    triggerAnimTimer?: number;
   }
 ) {
   const { type, level, gx, gy, size, timeSec } = opts;
@@ -365,7 +432,48 @@ function drawBuildingVisual(
     return;
   }
 
-  const sprite = getBuildingSprite(type);
+  // Village-view tactical trigger radius indicator for hidden traps & hidden tesla
+  if (opts.isVillageView && (isTrapBuildingType(type) || isHiddenDefenseType(type))) {
+    const def = BUILDING_CATALOG[type];
+    const trig = def.triggerRange ?? (def.levels[0]?.range ?? 2);
+    ctx.save();
+    ctx.setLineDash([4, 4]);
+    ctx.strokeStyle =
+      type === 'hidden_tesla'
+        ? 'rgba(56, 189, 248, 0.5)'
+        : type === 'air_bomb'
+          ? 'rgba(248, 113, 113, 0.5)'
+          : 'rgba(251, 146, 60, 0.45)';
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.ellipse(
+      center.x,
+      center.y,
+      trig * (TILE_W / 2) * 1.35,
+      trig * (TILE_H / 2) * 1.35,
+      0,
+      0,
+      Math.PI * 2
+    );
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  // Triggered trap shockwave / burst ring
+  if (opts.triggered && (opts.triggerAnimTimer ?? 0) > 0) {
+    const t = Math.max(0, 1 - (opts.triggerAnimTimer ?? 0) / 0.65);
+    const maxR = type === 'giant_bomb' ? 76 : 46;
+    ctx.save();
+    ctx.globalAlpha = Math.max(0, 1 - t);
+    ctx.strokeStyle = type === 'spring_trap' ? '#38bdf8' : '#fb923c';
+    ctx.lineWidth = 3.5;
+    ctx.beginPath();
+    ctx.ellipse(center.x, center.y, 12 + t * maxR, (12 + t * maxR) * 0.52, 0, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  const sprite = type === 'barbarian_king_altar' ? null : getBuildingSprite(type);
   const fit = SPRITE_FIT[type];
 
   if (sprite) {
@@ -391,6 +499,9 @@ function drawBuildingVisual(
     const drawY = bottomY - drawH;
 
     ctx.save();
+    if (opts.triggered && isTrapBuildingType(type)) {
+      ctx.globalAlpha = 0.45;
+    }
     if (opts.hitFlash) {
       ctx.filter = 'brightness(1.85)';
     }
@@ -478,13 +589,26 @@ function drawBuildingVisual(
 
     switch (type) {
     case 'town_hall': {
-      const wallColors = ['#e5d5b7', '#cbd5e1', '#d6b888', '#b8b0a6', '#8b8378'];
-      const roofColors = ['#c2410c', '#b91c1c', '#991b1b', '#7e22ce', '#b45309'];
-      const roofDark = ['#7c2d12', '#7f1d1d', '#6b1414', '#581c87', '#78350f'];
-      const wc = wallColors[Math.min(level - 1, 4)] ?? '#e5d5b7';
-      const rc = roofColors[Math.min(level - 1, 4)] ?? '#c2410c';
-      const rd = roofDark[Math.min(level - 1, 4)] ?? '#7c2d12';
-      const hPx = 30 + level * 3;
+      const wallColors = [
+        '#e5d5b7', '#cbd5e1', '#d6b888', '#b8b0a6', '#8b8378',
+        '#334155', '#475569', '#1e293b', '#3b0764', '#0f172a',
+        '#1c1917', '#451a03', '#1e1b4b', '#064e3b', '#4c0519'
+      ];
+      const roofColors = [
+        '#c2410c', '#b91c1c', '#991b1b', '#7e22ce', '#b45309',
+        '#0284c7', '#059669', '#ea580c', '#9333ea', '#e11d48',
+        '#d97706', '#2563eb', '#16a34a', '#dc2626', '#4f46e5'
+      ];
+      const roofDark = [
+        '#7c2d12', '#7f1d1d', '#6b1414', '#581c87', '#78350f',
+        '#0369a1', '#047857', '#c2410c', '#7e22ce', '#be123c',
+        '#b45309', '#1d4ed8', '#15803d', '#b91c1c', '#4338ca'
+      ];
+      const colorIdx = Math.max(0, level - 1) % wallColors.length;
+      const wc = wallColors[colorIdx] ?? '#e5d5b7';
+      const rc = roofColors[colorIdx] ?? '#c2410c';
+      const rd = roofDark[colorIdx] ?? '#7c2d12';
+      const hPx = Math.min(65, 30 + Math.min(level, 15) * 2.3);
       drawIsoPrism(ctx, bx, by, bw, bw, hPx, '#f0e5d0', wc, '#a69880');
 
       // Timber corner pilasters
@@ -500,7 +624,7 @@ function drawBuildingVisual(
 
       // Pitched roof pyramid with slight eave overhang
       const peakX = center.x;
-      const peakY = center.y - hPx - 30 - level * 2;
+      const peakY = center.y - hPx - 30 - Math.min(level, 15) * 1.5;
       ctx.beginPath();
       ctx.moveTo(p3.x - 4, p3.y - hPx + 2);
       ctx.lineTo(p2.x, p2.y - hPx + 4);
@@ -542,7 +666,7 @@ function drawBuildingVisual(
       ctx.strokeStyle = '#fbbf24';
       ctx.lineWidth = 1.4;
       ctx.beginPath();
-      ctx.roundRect(center.x - 18, center.y - 6, 12, 16, [6, 6, 0, 0]);
+      drawRoundRect(ctx, center.x - 18, center.y - 6, 12, 16, [6, 6, 0, 0]);
       ctx.fill();
       ctx.stroke();
       break;
@@ -998,7 +1122,7 @@ function drawBuildingVisual(
       ctx.strokeStyle = '#334155';
       ctx.lineWidth = 1.5;
       ctx.beginPath();
-      ctx.roundRect(center.x - 9, center.y - 44, 18, 28, 4);
+      drawRoundRect(ctx, center.x - 9, center.y - 44, 18, 28, 4);
       ctx.fill();
       ctx.stroke();
       ctx.beginPath();
@@ -1007,8 +1131,287 @@ function drawBuildingVisual(
       ctx.stroke();
       break;
     }
+
+    case 'barbarian_king_altar': {
+      // 3x3 Dark Obsidian & Granite Royal Hero Altar
+      // Tier 1 foundation dais
+      drawIsoPrism(ctx, bx + 0.1, by + 0.1, bw - 0.2, bw - 0.2, 10, '#334155', '#1e293b', '#0f172a');
+      // Tier 2 elevated stone dais
+      drawIsoPrism(ctx, bx + 0.4, by + 0.4, bw - 0.8, bw - 0.8, 8, '#475569', '#334155', '#1e293b', '#0f172a', 10);
+
+      // Crimson royal carpet through the center
+      const carpetP1 = gridToWorld(gx + 0.8, gy + 1.5);
+      const carpetP2 = gridToWorld(gx + 2.2, gy + 1.5);
+      const carpetP3 = gridToWorld(gx + 2.2, gy + 2.2);
+      const carpetP4 = gridToWorld(gx + 0.8, gy + 2.2);
+      ctx.fillStyle = '#991b1b';
+      ctx.strokeStyle = '#f59e0b';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(carpetP1.x, carpetP1.y - 18);
+      ctx.lineTo(carpetP2.x, carpetP2.y - 18);
+      ctx.lineTo(carpetP3.x, carpetP3.y - 18);
+      ctx.lineTo(carpetP4.x, carpetP4.y - 18);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      // 4 Corner Braziers with flickering fire
+      const cornerOffsets = [
+        { x: 0.35, y: 0.35 },
+        { x: bw - 0.35, y: 0.35 },
+        { x: 0.35, y: bw - 0.35 },
+        { x: bw - 0.35, y: bw - 0.35 },
+      ];
+
+      cornerOffsets.forEach((co, idx) => {
+        const brazierPos = gridToWorld(bx + co.x, by + co.y);
+        const bY = brazierPos.y - 16;
+        // Brazier iron bowl
+        ctx.fillStyle = '#1e293b';
+        ctx.strokeStyle = '#0f172a';
+        ctx.lineWidth = 1.2;
+        ctx.beginPath();
+        ctx.ellipse(brazierPos.x, bY, 6, 3.5, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+
+        // Flickering fire flame
+        const flameFlicker = Math.sin(timeSec * 7 + idx * 1.6) * 1.8;
+        ctx.fillStyle = '#ea580c';
+        ctx.beginPath();
+        ctx.moveTo(brazierPos.x - 3.5, bY);
+        ctx.quadraticCurveTo(brazierPos.x - 1, bY - 8 + flameFlicker, brazierPos.x, bY - 12 + flameFlicker);
+        ctx.quadraticCurveTo(brazierPos.x + 1, bY - 8 + flameFlicker, brazierPos.x + 3.5, bY);
+        ctx.closePath();
+        ctx.fill();
+
+        ctx.fillStyle = '#fde047';
+        ctx.beginPath();
+        ctx.arc(brazierPos.x, bY - 4, 2, 0, Math.PI * 2);
+        ctx.fill();
+      });
+
+      // Central King Sword Pedestal
+      ctx.fillStyle = '#64748b';
+      ctx.strokeStyle = '#0f172a';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      drawRoundRect(ctx, center.x - 14, center.y - 28, 28, 10, 2);
+      ctx.fill();
+      ctx.stroke();
+
+      // Embedded Giant King Sword
+      // Sword blade
+      ctx.fillStyle = '#e2e8f0';
+      ctx.strokeStyle = '#475569';
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.moveTo(center.x - 4, center.y - 28);
+      ctx.lineTo(center.x - 3, center.y - 54);
+      ctx.lineTo(center.x, center.y - 58);
+      ctx.lineTo(center.x + 3, center.y - 54);
+      ctx.lineTo(center.x + 4, center.y - 28);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      // Crossguard
+      ctx.fillStyle = '#f59e0b';
+      ctx.strokeStyle = '#78350f';
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      drawRoundRect(ctx, center.x - 11, center.y - 57, 22, 5, 2);
+      ctx.fill();
+      ctx.stroke();
+
+      // Hilt and golden crown pommel
+      ctx.fillStyle = '#991b1b';
+      ctx.fillRect(center.x - 2, center.y - 66, 4, 9);
+      ctx.fillStyle = '#f59e0b';
+      ctx.beginPath();
+      ctx.arc(center.x, center.y - 68, 4, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+
+      // Level 5+ golden runes on stone
+      if (level >= 5) {
+        ctx.fillStyle = '#f59e0b';
+        ctx.font = 'bold 9px sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText('ᚱ ᛟ ᚴ', center.x, center.y - 12);
+      }
+      break;
+    }
+    case 'archer_queen_altar': {
+      drawIsoPrism(ctx, bx + 0.1, by + 0.1, bw - 0.2, bw - 0.2, 10, '#4c1d95', '#3b0764', '#2e1065');
+      drawIsoPrism(ctx, bx + 0.4, by + 0.4, bw - 0.8, bw - 0.8, 8, '#7e22ce', '#581c87', '#3b0764', '#0f172a', 10);
+      ctx.strokeStyle = '#fde047';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.arc(center.x, center.y - 30, 14, Math.PI * 1.1, Math.PI * 1.9);
+      ctx.stroke();
+      ctx.fillStyle = '#f0abfc';
+      ctx.beginPath();
+      ctx.arc(center.x, center.y - 44, 5, 0, Math.PI * 2);
+      ctx.fill();
+      break;
+    }
+    case 'laboratory': {
+      drawIsoPrism(ctx, bx + 0.1, by + 0.1, bw - 0.2, bw - 0.2, 16, '#64748b', '#475569', '#334155');
+      ctx.fillStyle = '#0284c7';
+      ctx.strokeStyle = '#0c4a6e';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(center.x, center.y - 22, 17, Math.PI, 0);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#38bdf8';
+      ctx.beginPath();
+      ctx.ellipse(center.x, center.y - 30, 10, 5, 0, 0, Math.PI * 2);
+      ctx.fill();
+      break;
+    }
+    case 'dark_elixir_drill': {
+      drawIsoPrism(ctx, bx + 0.15, by + 0.15, bw - 0.3, bw - 0.3, 10, '#334155', '#1e293b', '#0f172a');
+      ctx.strokeStyle = '#94a3b8';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.moveTo(center.x - 14, center.y - 10);
+      ctx.lineTo(center.x, center.y - 42);
+      ctx.lineTo(center.x + 14, center.y - 10);
+      ctx.stroke();
+      ctx.fillStyle = '#18181b';
+      ctx.strokeStyle = '#a855f7';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.ellipse(center.x, center.y - 14, 12, 7, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      break;
+    }
+    case 'dark_elixir_storage': {
+      drawIsoPrism(ctx, bx + 0.12, by + 0.12, bw - 0.24, bw - 0.24, 10, '#475569', '#334155', '#1e293b');
+      ctx.fillStyle = '#18181b';
+      ctx.strokeStyle = '#64748b';
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      drawRoundRect(ctx, center.x - 16, center.y - 36, 32, 26, 4);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#a855f7';
+      ctx.fillRect(center.x - 12, center.y - 25, 24, 5);
+      break;
+    }
+    case 'dark_barracks': {
+      drawIsoPrism(ctx, bx, by, bw, bw, 16, '#3f3f46', '#27272a', '#18181b');
+      ctx.fillStyle = '#581c87';
+      ctx.strokeStyle = '#09090b';
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.moveTo(center.x - 18, center.y - 16);
+      ctx.lineTo(center.x, center.y - 40);
+      ctx.lineTo(center.x + 18, center.y - 16);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#e2e8f0';
+      ctx.beginPath();
+      ctx.arc(center.x, center.y - 24, 5.5, 0, Math.PI * 2);
+      ctx.fill();
+      break;
+    }
+    case 'hidden_tesla': {
+      drawIsoPrism(ctx, bx + 0.15, by + 0.15, bw - 0.3, bw - 0.3, 12, '#475569', '#334155', '#1e293b');
+      ctx.fillStyle = '#64748b';
+      ctx.fillRect(center.x - 4, center.y - 38, 8, 26);
+      ctx.fillStyle = '#d97706';
+      ctx.fillRect(center.x - 9, center.y - 32, 18, 4);
+      ctx.fillRect(center.x - 8, center.y - 24, 16, 4);
+      ctx.fillStyle = '#38bdf8';
+      ctx.beginPath();
+      ctx.arc(center.x, center.y - 42, 7, 0, Math.PI * 2);
+      ctx.fill();
+      break;
+    }
+    case 'bomb':
+    case 'giant_bomb': {
+      const r = type === 'giant_bomb' ? 12 : 8.5;
+      ctx.fillStyle = '#18181b';
+      ctx.strokeStyle = '#09090b';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(center.x, center.y - 4, r, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#f97316';
+      ctx.beginPath();
+      ctx.arc(center.x + r * 0.65, center.y - r - 4, 3, 0, Math.PI * 2);
+      ctx.fill();
+      break;
+    }
+    case 'spring_trap': {
+      drawIsoDiamond(ctx, bx, by, bw, bw);
+      ctx.fillStyle = '#b45309';
+      ctx.fill();
+      ctx.strokeStyle = '#fde68a';
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+      break;
+    }
+    case 'air_bomb': {
+      ctx.fillStyle = '#dc2626';
+      ctx.strokeStyle = '#450a0a';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(center.x, center.y - 12, 9, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#fef08a';
+      ctx.beginPath();
+      ctx.arc(center.x, center.y - 12, 3.2, 0, Math.PI * 2);
+      ctx.fill();
+      break;
+    }
+    default: {
+      const hPx = isTrapBuildingType(type) ? 6 : 22;
+      drawIsoPrism(ctx, bx, by, bw, bw, hPx, '#64748b', '#475569', '#334155');
+      break;
+    }
     }
 
+    ctx.restore();
+  }
+
+  // Freeze Spell crystal frost overlay
+  if ((opts.frozenTimer ?? 0) > 0 && !opts.destroyed) {
+    ctx.save();
+    drawIsoDiamond(ctx, gx - 0.1, gy - 0.1, size + 0.2, size + 0.2);
+    ctx.fillStyle = 'rgba(34, 211, 238, 0.34)';
+    ctx.fill();
+    ctx.strokeStyle = '#67e8f9';
+    ctx.lineWidth = 2.2;
+    ctx.stroke();
+    ctx.fillStyle = 'rgba(207, 250, 254, 0.72)';
+    ctx.font = 'bold 14px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('❄', center.x, center.y - 20);
+    ctx.restore();
+  }
+
+  // Lightning Spell stun sparks overlay
+  if ((opts.stunTimer ?? 0) > 0 && !opts.destroyed) {
+    ctx.save();
+    const jx = Math.sin(timeSec * 36 + gx) * 6;
+    ctx.strokeStyle = '#fde047';
+    ctx.lineWidth = 2.4;
+    ctx.beginPath();
+    ctx.moveTo(center.x - 8 + jx, center.y - 38);
+    ctx.lineTo(center.x + 2, center.y - 24);
+    ctx.lineTo(center.x - 4, center.y - 22);
+    ctx.lineTo(center.x + 6 - jx * 0.5, center.y - 8);
+    ctx.stroke();
     ctx.restore();
   }
 
@@ -1028,9 +1431,56 @@ function drawBuildingVisual(
     ctx.fillRect(center.x - 25, overlayTopY - 7, 50 * pct, 6);
   }
 
-  // Clickable resource bubble above mines/collectors (artistic icon, no text)
-  if ((opts.storedResource ?? 0) >= 12 && !opts.upgrading) {
+  // Visual warning icon over resource storages near capacity (>=80%) to prompt user to spend resources
+  if (opts.storageNearCapacity && !opts.upgrading && !opts.destroyed) {
+    const isGold = type === 'gold_storage';
+    const isDark = type === 'dark_elixir_storage';
+    const bob = Math.sin(timeSec * 5 + gx * 2) * 3;
+    const pulse = 1 + Math.sin(timeSec * 6) * 0.14;
+    const bx = center.x;
+    const byPos = overlayTopY - 12 + bob;
+
+    ctx.save();
+    ctx.translate(bx, byPos);
+    ctx.scale(pulse, pulse);
+
+    // Glowing aura
+    ctx.shadowColor = isDark
+      ? 'rgba(168, 85, 247, 0.85)'
+      : isGold
+        ? 'rgba(250, 204, 21, 0.85)'
+        : 'rgba(232, 121, 249, 0.85)';
+    ctx.shadowBlur = 12;
+
+    // Warning circular badge
+    const badgeGrad = ctx.createRadialGradient(-3, -3, 2, 0, 0, 13);
+    badgeGrad.addColorStop(0, '#f87171');
+    badgeGrad.addColorStop(1, '#dc2626');
+    ctx.fillStyle = badgeGrad;
+    ctx.beginPath();
+    ctx.arc(0, 0, 12.5, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+
+    // Bold exclamation mark
+    ctx.fillStyle = '#ffffff';
+    ctx.font = '900 15px "Plus Jakarta Sans", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.shadowBlur = 0;
+    ctx.fillText('!', 0, 0.5);
+
+    ctx.restore();
+  }
+
+  // Clickable resource bubble above mines/collectors/drills (artistic icon, no text)
+  const bubbleMin = type === 'dark_elixir_drill' ? 1 : 12;
+  if ((opts.storedResource ?? 0) >= bubbleMin && !opts.upgrading) {
     const isGold = type === 'gold_mine';
+    const isDarkElixir = type === 'dark_elixir_drill';
     const bob = Math.sin(timeSec * 4 + gx) * 3;
     const bx = center.x;
     const byPos = overlayTopY - 8 + bob;
@@ -1044,7 +1494,10 @@ function drawBuildingVisual(
 
     // Outer bubble badge
     const bgGrad = ctx.createRadialGradient(bx - 4, byPos - 5, 2, bx, byPos, 14.5);
-    if (isGold) {
+    if (isDarkElixir) {
+      bgGrad.addColorStop(0, '#e9d5ff');
+      bgGrad.addColorStop(1, '#7e22ce');
+    } else if (isGold) {
       bgGrad.addColorStop(0, '#fffbeb');
       bgGrad.addColorStop(1, '#fef08a');
     } else {
@@ -1052,7 +1505,7 @@ function drawBuildingVisual(
       bgGrad.addColorStop(1, '#f5d0fe');
     }
     ctx.fillStyle = bgGrad;
-    ctx.strokeStyle = isGold ? '#92400e' : '#701a75';
+    ctx.strokeStyle = isDarkElixir ? '#3b0764' : isGold ? '#92400e' : '#701a75';
     ctx.lineWidth = 2;
     ctx.beginPath();
     ctx.arc(bx, byPos, 14, 0, Math.PI * 2);
@@ -1096,6 +1549,24 @@ function drawBuildingVisual(
       ctx.beginPath();
       ctx.arc(bx, byPos - 0.5, 5.2, Math.PI * 1.15, Math.PI * 1.6);
       ctx.stroke();
+    } else if (isDarkElixir) {
+      // Obsidian Dark Elixir droplet
+      ctx.fillStyle = '#18181b';
+      ctx.strokeStyle = '#c084fc';
+      ctx.lineWidth = 1.4;
+      ctx.lineJoin = 'round';
+      ctx.beginPath();
+      ctx.moveTo(bx, byPos - 9);
+      ctx.bezierCurveTo(bx - 5.2, byPos - 2.5, bx - 6.8, byPos + 1.5, bx - 6.8, byPos + 3.2);
+      ctx.arc(bx, byPos + 3.2, 6.8, Math.PI, 0, true);
+      ctx.bezierCurveTo(bx + 6.8, byPos + 1.5, bx + 5.2, byPos - 2.5, bx, byPos - 9);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = 'rgba(216, 180, 254, 0.8)';
+      ctx.beginPath();
+      ctx.ellipse(bx - 2.2, byPos + 2.2, 1.4, 2.5, -0.25, 0, Math.PI * 2);
+      ctx.fill();
     } else {
       // Glossy Elixir Droplet artwork
       const dropGrad = ctx.createLinearGradient(bx - 5, byPos - 8, bx + 6, byPos + 9);
@@ -1156,6 +1627,9 @@ const TROOP_SPRITE_FIT: Record<TroopType, { maxW: number; maxH: number }> = {
   wall_breaker: { maxW: 36, maxH: 42 },
   giant: { maxW: 52, maxH: 64 },
   balloon: { maxW: 52, maxH: 66 },
+  minion: { maxW: 36, maxH: 44 },
+  hog_rider: { maxW: 44, maxH: 50 },
+  valkyrie: { maxW: 40, maxH: 48 },
 };
 
 function drawTroopSprite(
@@ -1171,18 +1645,44 @@ function drawTroopSprite(
     attackAnimTimer?: number;
     rageTimer?: number;
     healTimer?: number;
+    cloakTimer?: number;
+    jumpTimer?: number;
+    ejectedTimer?: number;
+    frozenTimer?: number;
     dead?: boolean;
     koTimer?: number;
     isReinforcement?: boolean;
+    eliteKind?: EliteGoblinKind;
+    level?: number;
+    isHero?: boolean;
+    heroKind?: HeroType;
+    defendingTeam?: boolean;
+    shieldHp?: number;
+    warCryTimer?: number;
+    invulnTimer?: number;
+    isMirrorClone?: boolean;
+    isExpeditionBoss?: boolean;
+    bossName?: string;
+    bossSkillName?: string;
   },
   timeSec: number
 ) {
   const def = TROOP_CATALOG[tr.type];
   const pos = gridToWorld(tr.x, tr.y);
   const sprite = getTroopSprite(tr.type);
-  const bob = def.isAir
-    ? Math.sin(timeSec * 4 + tr.walkPhase) * 4 - 36
-    : Math.abs(Math.sin(tr.walkPhase)) * -4;
+  const ejectLift =
+    (tr.ejectedTimer ?? 0) > 0
+      ? Math.sin(Math.min(1, (tr.ejectedTimer ?? 0) / 0.55) * Math.PI) * -52
+      : 0;
+  const bob =
+    (def.isAir
+      ? Math.sin(timeSec * 4 + tr.walkPhase) * 4 - 36
+      : Math.abs(Math.sin(tr.walkPhase)) * -4) + ejectLift;
+
+  const isKing = Boolean(tr.isHero && tr.heroKind === 'barbarian_king');
+  const isQueen = Boolean(tr.isHero && tr.heroKind === 'archer_queen');
+  const isBossUnit = Boolean(tr.isExpeditionBoss);
+  const isHeroUnit = isKing || isQueen;
 
   ctx.save();
   if (tr.dead) {
@@ -1192,6 +1692,11 @@ function drawTroopSprite(
     ctx.scale(1.2 - t * 0.2, t);
   } else {
     ctx.translate(pos.x, pos.y);
+    if ((tr.cloakTimer ?? 0) > 0) {
+      ctx.globalAlpha = 0.45;
+    } else if (tr.isMirrorClone) {
+      ctx.globalAlpha = 0.72;
+    }
   }
 
   // Ground shadow
@@ -1209,20 +1714,147 @@ function drawTroopSprite(
     ctx.stroke();
   }
 
-  // Rage / Heal aura
-  if ((tr.rageTimer ?? 0) > 0) {
-    ctx.strokeStyle = 'rgba(168, 85, 247, 0.85)';
+  // Friendly Challenge defending team ring
+  if (tr.defendingTeam && !tr.dead) {
+    ctx.strokeStyle = 'rgba(249, 115, 22, 0.92)';
+    ctx.lineWidth = 2.6;
+    ctx.beginPath();
+    ctx.ellipse(0, 2, 22, 11, 0, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+
+  // Hero / Expedition Boss Aura Rings
+  if ((isHeroUnit || isBossUnit) && !tr.dead) {
+    ctx.save();
+    const isEnraged = (tr.rageTimer ?? 0) > 0 || (tr.cloakTimer ?? 0) > 0;
+    ctx.strokeStyle = isBossUnit
+      ? 'rgba(244, 63, 94, 0.96)'
+      : isQueen
+        ? isEnraged
+          ? 'rgba(232, 121, 249, 1)'
+          : 'rgba(192, 132, 252, 0.9)'
+        : isEnraged
+          ? 'rgba(234, 179, 8, 1)'
+          : 'rgba(234, 179, 8, 0.85)';
+    ctx.lineWidth = isBossUnit || isEnraged ? 3.5 : 2.5;
+    ctx.beginPath();
+    ctx.ellipse(0, 2, isBossUnit ? 22 : 18, isBossUnit ? 11 : 9, 0, 0, Math.PI * 2);
+    ctx.stroke();
+    const pulse = Math.sin(timeSec * 5) * 2;
+    ctx.strokeStyle = isBossUnit
+      ? 'rgba(251, 191, 36, 0.55)'
+      : isQueen
+        ? 'rgba(217, 70, 239, 0.42)'
+        : 'rgba(251, 191, 36, 0.4)';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.ellipse(0, 2, (isBossUnit ? 26 : 22) + pulse, (isBossUnit ? 13 : 11) + pulse * 0.5, 0, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  // Elite Goblin Ground Halo Ring
+  if (!tr.dead && tr.eliteKind === 'grenadier') {
+    ctx.strokeStyle = 'rgba(249, 115, 22, 0.95)';
     ctx.lineWidth = 2.5;
     ctx.beginPath();
-    ctx.arc(0, bob - 14, 18, 0, Math.PI * 2);
+    ctx.ellipse(0, 2, 14, 7, 0, 0, Math.PI * 2);
+    ctx.stroke();
+  } else if (!tr.dead && tr.eliteKind === 'berserker') {
+    ctx.strokeStyle = 'rgba(236, 72, 153, 0.95)';
+    ctx.lineWidth = 2.8;
+    ctx.beginPath();
+    ctx.ellipse(0, 2, 14, 7, 0, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+
+  // Jump spell / Hog Rider spring ring
+  if (!tr.dead && (tr.jumpTimer ?? 0) > 0) {
+    ctx.strokeStyle = 'rgba(74, 222, 128, 0.85)';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.ellipse(0, 2, 14, 7, 0, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+
+  // Rage / Heal / Cloak aura
+  if ((tr.rageTimer ?? 0) > 0) {
+    ctx.strokeStyle = isKing
+      ? 'rgba(234, 179, 8, 0.95)'
+      : tr.eliteKind === 'berserker'
+        ? 'rgba(236, 72, 153, 0.9)'
+        : 'rgba(168, 85, 247, 0.85)';
+    ctx.lineWidth = isHeroUnit ? 3.5 : 2.5;
+    ctx.beginPath();
+    ctx.arc(0, bob - 14, isHeroUnit ? 26 : 18, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+  if ((tr.cloakTimer ?? 0) > 0) {
+    ctx.strokeStyle = 'rgba(232, 121, 249, 0.9)';
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.arc(0, bob - 16, 25, 0, Math.PI * 2);
     ctx.stroke();
   }
   if ((tr.healTimer ?? 0) > 0) {
     ctx.strokeStyle = 'rgba(250, 204, 21, 0.85)';
     ctx.lineWidth = 2;
     ctx.beginPath();
-    ctx.arc(0, bob - 14, 15, 0, Math.PI * 2);
+    ctx.arc(0, bob - 14, isHeroUnit ? 22 : 15, 0, Math.PI * 2);
     ctx.stroke();
+  }
+  if ((tr.shieldHp ?? 0) > 0 && !tr.dead) {
+    ctx.save();
+    ctx.strokeStyle = 'rgba(56, 189, 248, 0.92)';
+    ctx.fillStyle = 'rgba(56, 189, 248, 0.14)';
+    ctx.lineWidth = 2.2;
+    ctx.beginPath();
+    ctx.arc(0, bob - 14, isHeroUnit ? 28 : 19, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+  }
+  if ((tr.warCryTimer ?? 0) > 0 && !tr.dead) {
+    ctx.save();
+    const wcPulse = 2 + Math.sin(timeSec * 10) * 2;
+    ctx.strokeStyle = 'rgba(250, 204, 21, 0.95)';
+    ctx.lineWidth = 2.6;
+    ctx.beginPath();
+    ctx.ellipse(0, 2, (isHeroUnit ? 24 : 16) + wcPulse, (isHeroUnit ? 12 : 8) + wcPulse * 0.5, 0, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+  }
+  if ((tr.invulnTimer ?? 0) > 0 && !tr.dead) {
+    ctx.save();
+    const flamePulse = 3 + Math.sin(timeSec * 14) * 2.5;
+    ctx.strokeStyle = 'rgba(251, 146, 60, 0.98)';
+    ctx.fillStyle = 'rgba(251, 146, 60, 0.16)';
+    ctx.lineWidth = 3.0;
+    ctx.beginPath();
+    ctx.arc(0, bob - 14, (isHeroUnit ? 30 : 21) + flamePulse * 0.4, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+  }
+  if (tr.isMirrorClone && !tr.dead) {
+    ctx.save();
+    ctx.strokeStyle = 'rgba(192, 132, 252, 0.85)';
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    ctx.ellipse(0, 2, 14, 7, 0, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  // Valkyrie 360° whirlwind cleave ring
+  if (tr.type === 'valkyrie' && (tr.attackAnimTimer ?? 0) > 0 && !tr.dead) {
+    ctx.save();
+    ctx.strokeStyle = 'rgba(251, 146, 60, 0.9)';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.ellipse(0, bob - 10, 26, 13, timeSec * 12, 0, Math.PI * 1.5);
+    ctx.stroke();
+    ctx.restore();
   }
 
   if ((tr.hitFlashTimer ?? 0) > 0) {
@@ -1233,10 +1865,11 @@ function drawTroopSprite(
 
   if (sprite) {
     const fit = TROOP_SPRITE_FIT[tr.type];
-    const fitScale = Math.min(fit.maxW / sprite.width, fit.maxH / sprite.height);
+    const heroMultiplier = isKing ? 1.65 : isQueen ? 1.55 : 1.0;
+    const fitScale = Math.min(fit.maxW / sprite.width, fit.maxH / sprite.height) * heroMultiplier;
     const attackLung = (tr.attackAnimTimer ?? 0) > 0 ? 1.14 : 1.0;
     const tilt =
-      tr.type === 'balloon'
+      tr.type === 'balloon' || tr.type === 'minion'
         ? Math.sin(timeSec * 2.5 + tr.walkPhase) * 0.05
         : Math.sin(tr.walkPhase) * 0.08;
     const drawW = sprite.width * fitScale * attackLung;
@@ -1244,13 +1877,69 @@ function drawTroopSprite(
 
     ctx.rotate(tilt);
     ctx.drawImage(sprite.canvas, -drawW / 2, -drawH, drawW, drawH);
+
+    // Hero King Crown & Gauntlet Overlay
+    if (isKing) {
+      const crownY = -drawH + 4;
+      ctx.fillStyle = '#f59e0b';
+      ctx.strokeStyle = '#78350f';
+      ctx.lineWidth = 1.3;
+      ctx.beginPath();
+      ctx.moveTo(-10, crownY);
+      ctx.lineTo(-12, crownY - 10);
+      ctx.lineTo(-5, crownY - 6);
+      ctx.lineTo(0, crownY - 13);
+      ctx.lineTo(5, crownY - 6);
+      ctx.lineTo(12, crownY - 10);
+      ctx.lineTo(10, crownY);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#ef4444';
+      ctx.beginPath();
+      ctx.arc(0, crownY - 5, 2.5, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Spiked iron gauntlet
+      ctx.fillStyle = '#475569';
+      ctx.strokeStyle = '#0f172a';
+      ctx.lineWidth = 1.3;
+      ctx.beginPath();
+      drawRoundRect(ctx, drawW * 0.26, -drawH * 0.45, 12, 14, 3);
+      ctx.fill();
+      ctx.stroke();
+    } else if (isQueen) {
+      // Royal purple cloak & golden tiara
+      ctx.fillStyle = 'rgba(147, 51, 234, 0.68)';
+      ctx.beginPath();
+      ctx.moveTo(-drawW * 0.36, -drawH * 0.1);
+      ctx.lineTo(0, -drawH * 0.72);
+      ctx.lineTo(drawW * 0.36, -drawH * 0.1);
+      ctx.closePath();
+      ctx.fill();
+
+      const crownY = -drawH + 4;
+      ctx.fillStyle = '#fde047';
+      ctx.strokeStyle = '#581c87';
+      ctx.lineWidth = 1.3;
+      ctx.beginPath();
+      ctx.moveTo(-9, crownY);
+      ctx.lineTo(-10, crownY - 9);
+      ctx.lineTo(-4, crownY - 5);
+      ctx.lineTo(0, crownY - 12);
+      ctx.lineTo(4, crownY - 5);
+      ctx.lineTo(10, crownY - 9);
+      ctx.lineTo(9, crownY);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+    }
   } else {
-    const scale = tr.type === 'giant' ? 1.45 : tr.type === 'balloon' ? 1.35 : 1.0;
+    const scale = isBossUnit ? 1.75 : isHeroUnit ? 1.65 : tr.type === 'giant' ? 1.45 : tr.type === 'balloon' ? 1.35 : 1.0;
     const attackLung = (tr.attackAnimTimer ?? 0) > 0 ? 1.2 : 1.0;
     ctx.scale(scale * attackLung, scale / attackLung);
 
     if (tr.type === 'balloon') {
-      // Hot air balloon canopy + basket
       ctx.fillStyle = '#78350f';
       ctx.fillRect(-5, 2, 10, 8);
       ctx.strokeStyle = '#1c130b';
@@ -1266,58 +1955,187 @@ function drawTroopSprite(
       ctx.beginPath();
       ctx.arc(-4, -17, 5, 0, Math.PI * 2);
       ctx.fill();
+    } else if (tr.type === 'minion') {
+      ctx.fillStyle = '#312e81';
+      ctx.beginPath();
+      ctx.moveTo(-12, -14);
+      ctx.lineTo(-3, -10);
+      ctx.lineTo(-9, -4);
+      ctx.closePath();
+      ctx.moveTo(12, -14);
+      ctx.lineTo(3, -10);
+      ctx.lineTo(9, -4);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = '#0284c7';
+      ctx.strokeStyle = '#0f172a';
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.arc(0, -12, 7, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#fef08a';
+      ctx.fillRect(-3, -14, 2, 2);
+      ctx.fillRect(1, -14, 2, 2);
+    } else if (tr.type === 'hog_rider') {
+      ctx.fillStyle = '#78350f';
+      ctx.strokeStyle = '#1c130b';
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.ellipse(0, -5, 10, 6, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#9a5b32';
+      ctx.beginPath();
+      ctx.arc(0, -14, 5.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = '#64748b';
+      ctx.fillRect(5, -22, 6, 5);
     } else {
-      // Body
       ctx.fillStyle = def.accentColor;
       ctx.strokeStyle = '#1c130b';
       ctx.lineWidth = 1.4;
       ctx.beginPath();
-      ctx.roundRect(-6, -12, 12, 13, 3);
+      drawRoundRect(ctx, -6, -12, 12, 13, 3);
       ctx.fill();
       ctx.stroke();
 
-      // Head
       ctx.fillStyle = tr.type === 'goblin' ? '#4ade80' : tr.type === 'wall_breaker' ? '#f1f5f9' : '#fed7aa';
       ctx.beginPath();
       ctx.arc(0, -16, 5.5, 0, Math.PI * 2);
       ctx.fill();
       ctx.stroke();
 
-      // Characteristic hair / hood / weapon
       ctx.fillStyle = def.color;
       ctx.beginPath();
       ctx.arc(0, -18, 5, Math.PI, Math.PI * 2);
       ctx.fill();
-
-      if (tr.type === 'barbarian') {
-        // Sword
-        ctx.strokeStyle = '#e2e8f0';
-        ctx.lineWidth = 2.5;
-        ctx.beginPath();
-        ctx.moveTo(5, -6);
-        ctx.lineTo(13, -15);
-        ctx.stroke();
-      } else if (tr.type === 'wall_breaker') {
-        // Bomb held overhead
-        ctx.fillStyle = '#0f172a';
-        ctx.beginPath();
-        ctx.arc(6, -16, 4.5, 0, Math.PI * 2);
-        ctx.fill();
-      }
     }
   }
 
   ctx.restore();
 
-  // HP bar above damaged alive troop
-  if (!tr.dead && tr.hp < tr.maxHp) {
-    const barW = 24;
-    const headH = sprite ? TROOP_SPRITE_FIT[tr.type].maxH + 5 : tr.type === 'giant' ? 34 : 26;
-    const barY = pos.y + bob - headH;
-    ctx.fillStyle = 'rgba(15, 23, 42, 0.85)';
-    ctx.fillRect(pos.x - barW / 2, barY, barW, 4);
-    ctx.fillStyle = '#22c55e';
-    ctx.fillRect(pos.x - barW / 2 + 0.5, barY + 0.5, (barW - 1) * (tr.hp / tr.maxHp), 3);
+  // Elite Goblin overhead tag
+  if (!tr.dead && tr.eliteKind) {
+    const isGrenadier = tr.eliteKind === 'grenadier';
+    ctx.save();
+    ctx.font = 'bold 9px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    const tagY = pos.y + bob - (sprite ? 34 : 30);
+    ctx.fillStyle = isGrenadier ? 'rgba(234, 88, 12, 0.95)' : 'rgba(192, 38, 211, 0.95)';
+    ctx.beginPath();
+    drawRoundRect(ctx, pos.x - 22, tagY - 6, 44, 13, 4);
+    ctx.fill();
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+    ctx.fillStyle = '#ffffff';
+    ctx.fillText(isGrenadier ? '💥 掷弹手' : '⚡ 狂暴', pos.x, tagY + 1);
+    ctx.restore();
+  }
+
+  // Enemy Garrison Defender Tag
+  if (!tr.dead && tr.defendingTeam && !isHeroUnit && !isBossUnit && !tr.eliteKind) {
+    ctx.save();
+    ctx.font = 'bold 9px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    const tagY = pos.y + bob - (sprite ? 34 : 29);
+    ctx.fillStyle = 'rgba(185, 28, 28, 0.92)';
+    ctx.beginPath();
+    drawRoundRect(ctx, pos.x - 16, tagY - 6, 32, 12, 4);
+    ctx.fill();
+    ctx.strokeStyle = '#fdba74';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+    ctx.fillStyle = '#fff7ed';
+    ctx.fillText('守军', pos.x, tagY + 0.5);
+    ctx.restore();
+  }
+
+  // Expedition Boss overhead badge
+  if (isBossUnit && !tr.dead) {
+    ctx.save();
+    ctx.font = 'bold 10px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    const tagY = pos.y + bob - 60;
+    const bossLabel = `👹 ${tr.bossName ?? '远征首领'}${tr.bossSkillName ? ` · ${tr.bossSkillName}` : ''}`;
+    const boxW = Math.max(106, ctx.measureText(bossLabel).width + 14);
+    ctx.fillStyle = 'rgba(136, 19, 55, 0.96)';
+    ctx.beginPath();
+    drawRoundRect(ctx, pos.x - boxW / 2, tagY - 8, boxW, 16, 4);
+    ctx.fill();
+    ctx.strokeStyle = '#fbbf24';
+    ctx.lineWidth = 1.6;
+    ctx.stroke();
+    ctx.fillStyle = '#fef08a';
+    ctx.fillText(bossLabel, pos.x, tagY + 0.5);
+    ctx.restore();
+  }
+
+  // Hero overhead badge
+  if (isHeroUnit && !tr.dead) {
+    ctx.save();
+    ctx.font = 'bold 10px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    const tagY = pos.y + bob - 56;
+    ctx.fillStyle = tr.defendingTeam
+      ? 'rgba(194, 65, 12, 0.95)'
+      : isQueen
+        ? 'rgba(126, 34, 206, 0.95)'
+        : 'rgba(180, 83, 9, 0.95)';
+    ctx.beginPath();
+    drawRoundRect(ctx, pos.x - 42, tagY - 7, 84, 14, 4);
+    ctx.fill();
+    ctx.strokeStyle = isQueen ? '#f0abfc' : '#fde047';
+    ctx.lineWidth = 1.4;
+    ctx.stroke();
+    ctx.fillStyle = '#ffffff';
+    const baseHeroName = isQueen ? '弓箭女皇' : '野蛮人之王';
+    const suffix = tr.defendingTeam ? '·守' : '';
+    ctx.fillText(`👑 ${baseHeroName} Lv.${tr.level ?? 1}${suffix}`, pos.x, tagY + 0.5);
+    ctx.restore();
+  }
+
+  // HP bar above damaged alive troop (or always visible for Boss)
+  if (!tr.dead && (tr.hp < tr.maxHp || isBossUnit)) {
+    const barW = isBossUnit ? 58 : isHeroUnit ? 46 : 24;
+    const headH = isBossUnit
+      ? 68
+      : isHeroUnit
+        ? 64
+        : sprite
+          ? TROOP_SPRITE_FIT[tr.type].maxH + 5
+          : tr.type === 'giant'
+            ? 34
+            : 26;
+    const barY = pos.y + bob - headH - (tr.eliteKind ? 12 : 0);
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.88)';
+    ctx.fillRect(pos.x - barW / 2, barY, barW, isHeroUnit || isBossUnit ? 6 : 4);
+    if (isHeroUnit || isBossUnit) {
+      ctx.strokeStyle = isBossUnit ? '#fb7185' : isQueen ? '#c084fc' : '#f59e0b';
+      ctx.lineWidth = 1;
+      ctx.strokeRect(pos.x - barW / 2, barY, barW, 6);
+    }
+    ctx.fillStyle = isBossUnit
+      ? '#f43f5e'
+      : isQueen
+        ? '#e879f9'
+        : isKing
+          ? '#eab308'
+          : tr.defendingTeam
+            ? '#f97316'
+            : '#22c55e';
+    ctx.fillRect(
+      pos.x - barW / 2 + 0.5,
+      barY + 0.5,
+      (barW - 1) * (tr.hp / tr.maxHp),
+      isHeroUnit || isBossUnit ? 5 : 3
+    );
   }
 }
 
@@ -1351,22 +2169,27 @@ export function renderVillageCanvas(
   ctx.scale(camera.zoom, camera.zoom);
   ctx.translate(-camera.x, -camera.y);
 
-  drawTerrain(ctx, timeSec);
-
   const editMeta = interaction.editMode ?? null;
   const isEditing = Boolean(editMeta);
+  let activeMapSize = Math.max(GRID_SIZE, village.mapSize ?? GRID_SIZE, editMeta?.state.mapSize ?? GRID_SIZE);
+  for (const b of village.buildings) {
+    const s = BUILDING_CATALOG[b.type]?.size ?? 3;
+    activeMapSize = Math.max(activeMapSize, b.gx + s, b.gy + s);
+  }
+
+  drawTerrain(ctx, timeSec, activeMapSize);
 
   // Crisp 1x1 tactical grid overlay when Edit Mode is active
   if (isEditing) {
     ctx.beginPath();
-    for (let i = 0; i <= GRID_SIZE; i++) {
+    for (let i = 0; i <= activeMapSize; i++) {
       const a = gridToWorld(i, 0);
-      const b = gridToWorld(i, GRID_SIZE);
+      const b = gridToWorld(i, activeMapSize);
       ctx.moveTo(a.x, a.y);
       ctx.lineTo(b.x, b.y);
 
       const c = gridToWorld(0, i);
-      const d = gridToWorld(GRID_SIZE, i);
+      const d = gridToWorld(activeMapSize, i);
       ctx.moveTo(c.x, c.y);
       ctx.lineTo(d.x, d.y);
     }
@@ -1374,7 +2197,7 @@ export function renderVillageCanvas(
     ctx.lineWidth = 1;
     ctx.stroke();
 
-    drawIsoDiamond(ctx, 0, 0, GRID_SIZE, GRID_SIZE);
+    drawIsoDiamond(ctx, 0, 0, activeMapSize, activeMapSize);
     ctx.strokeStyle = 'rgba(250, 204, 21, 0.55)';
     ctx.lineWidth = 2.5;
     ctx.stroke();
@@ -1394,7 +2217,7 @@ export function renderVillageCanvas(
     const sb = visibleBuildings.find((b) => b.id === activeSelectedId);
     if (sb && isDefenseBuilding(sb.type) && (!editMeta || sb.id !== editMeta.draggingId)) {
       const def = BUILDING_CATALOG[sb.type];
-      const lvStats = def.levels[Math.max(0, sb.level - 1)];
+      const lvStats = getBuildingLevelStats(sb.type, Math.max(1, sb.level));
       if (lvStats?.range) {
         const c = gridToWorld(sb.gx + def.size / 2, sb.gy + def.size / 2);
         ctx.strokeStyle = 'rgba(250, 204, 21, 0.55)';
@@ -1420,12 +2243,19 @@ export function renderVillageCanvas(
   type DrawItem = { depth: number; draw: () => void };
   const items: DrawItem[] = [];
 
-  for (const prop of SCENERY_PROPS) {
+  for (const prop of getSceneryProps(activeMapSize)) {
     items.push({
       depth: prop.gx + prop.gy,
       draw: () => drawSceneryProp(ctx, prop, timeSec),
     });
   }
+
+  const caps = getResourceCaps(village);
+  const isGoldNearCap = isResourceNearCapacity(village.gold, caps.maxGold);
+  const isElixirNearCap = isResourceNearCapacity(village.elixir, caps.maxElixir);
+  const isDarkElixirNearCap =
+    caps.maxDarkElixir > 0 &&
+    isResourceNearCapacity(village.darkElixir ?? 0, caps.maxDarkElixir);
 
   for (const b of visibleBuildings) {
     const def = BUILDING_CATALOG[b.type];
@@ -1449,6 +2279,12 @@ export function renderVillageCanvas(
       progress = 1 - rem / live.upgradeTotalSec;
     }
 
+    const isStorageNearCap =
+      !isEditing &&
+      ((b.type === 'gold_storage' && isGoldNearCap) ||
+        (b.type === 'elixir_storage' && isElixirNearCap) ||
+        (b.type === 'dark_elixir_storage' && isDarkElixirNearCap));
+
     items.push({
       depth: b.gx + b.gy + def.size,
       draw: () =>
@@ -1463,6 +2299,8 @@ export function renderVillageCanvas(
           upgrading,
           upgradeProgress: progress,
           storedResource: isEditing ? undefined : live?.storedResource,
+          storageNearCapacity: isStorageNearCap,
+          isVillageView: true,
         }),
     });
   }
@@ -1499,6 +2337,104 @@ export function renderVillageCanvas(
           slot++;
         }
       }
+    }
+
+    // Draw Barbarian King patrolling / resting on his Hero Altar
+    const kingAltar = village.buildings.find(
+      (b) => b.type === 'barbarian_king_altar' && b.level > 0 && b.upgradingToLevel === undefined
+    );
+    if (kingAltar) {
+      const isRecovering = Boolean(
+        village.barbarianKing?.recoveringUntilMs && village.barbarianKing.recoveringUntilMs > nowMs
+      );
+      const isSleeping = Boolean(village.barbarianKing?.isSleeping);
+      const patrolAngle = isRecovering || isSleeping ? 0 : timeSec * 0.65;
+      const patrolRadius = isRecovering || isSleeping ? 0 : 0.72;
+      const kx = kingAltar.gx + 1.5 + Math.cos(patrolAngle) * patrolRadius;
+      const ky = kingAltar.gy + 1.5 + Math.sin(patrolAngle) * patrolRadius;
+      items.push({
+        depth: kx + ky + 0.6,
+        draw: () => {
+          drawTroopSprite(
+            ctx,
+            {
+              type: 'barbarian',
+              x: kx,
+              y: ky,
+              hp: 100,
+              maxHp: 100,
+              walkPhase: isRecovering || isSleeping ? 0 : timeSec * 4.5,
+              level: kingAltar.level,
+              isHero: true,
+              heroKind: 'barbarian_king',
+            },
+            timeSec
+          );
+          if (isRecovering || isSleeping) {
+            const kPos = gridToWorld(kx, ky);
+            const zFloat = Math.sin(timeSec * 3) * 3;
+            ctx.save();
+            ctx.font = 'bold 11px sans-serif';
+            ctx.textAlign = 'center';
+            ctx.fillStyle = isRecovering ? '#fca5a5' : '#bae6fd';
+            ctx.strokeStyle = '#0f172a';
+            ctx.lineWidth = 2.5;
+            const label = isRecovering ? '💤 恢复中' : '🌙 休眠中';
+            ctx.strokeText(label, kPos.x, kPos.y - 72 + zFloat);
+            ctx.fillText(label, kPos.x, kPos.y - 72 + zFloat);
+            ctx.restore();
+          }
+        },
+      });
+    }
+
+    // Draw Archer Queen patrolling / resting on her Hero Altar
+    const queenAltar = village.buildings.find(
+      (b) => b.type === 'archer_queen_altar' && b.level > 0 && b.upgradingToLevel === undefined
+    );
+    if (queenAltar) {
+      const isRecovering = Boolean(
+        village.archerQueen?.recoveringUntilMs && village.archerQueen.recoveringUntilMs > nowMs
+      );
+      const isSleeping = Boolean(village.archerQueen?.isSleeping);
+      const patrolAngle = isRecovering || isSleeping ? 0 : -timeSec * 0.65;
+      const patrolRadius = isRecovering || isSleeping ? 0 : 0.72;
+      const qx = queenAltar.gx + 1.5 + Math.cos(patrolAngle) * patrolRadius;
+      const qy = queenAltar.gy + 1.5 + Math.sin(patrolAngle) * patrolRadius;
+      items.push({
+        depth: qx + qy + 0.6,
+        draw: () => {
+          drawTroopSprite(
+            ctx,
+            {
+              type: 'archer',
+              x: qx,
+              y: qy,
+              hp: 100,
+              maxHp: 100,
+              walkPhase: isRecovering || isSleeping ? 0 : timeSec * 4.5,
+              level: queenAltar.level,
+              isHero: true,
+              heroKind: 'archer_queen',
+            },
+            timeSec
+          );
+          if (isRecovering || isSleeping) {
+            const qPos = gridToWorld(qx, qy);
+            const zFloat = Math.sin(timeSec * 3) * 3;
+            ctx.save();
+            ctx.font = 'bold 11px sans-serif';
+            ctx.textAlign = 'center';
+            ctx.fillStyle = isRecovering ? '#fca5a5' : '#e9d5ff';
+            ctx.strokeStyle = '#0f172a';
+            ctx.lineWidth = 2.5;
+            const label = isRecovering ? '💤 恢复中' : '🌙 休眠中';
+            ctx.strokeText(label, qPos.x, qPos.y - 72 + zFloat);
+            ctx.fillText(label, qPos.x, qPos.y - 72 + zFloat);
+            ctx.restore();
+          }
+        },
+      });
     }
   }
 
@@ -1547,7 +2483,7 @@ export function renderVillageCanvas(
     const size = BUILDING_CATALOG[ghostType].size;
     const gx = Math.floor(interaction.hoverGrid.gx - size / 2 + 0.5);
     const gy = Math.floor(interaction.hoverGrid.gy - size / 2 + 0.5);
-    const valid = canPlaceBuilding(gx, gy, size, visibleBuildings, ignoreId);
+    const valid = canPlaceBuilding(gx, gy, size, visibleBuildings, ignoreId, activeMapSize);
 
     drawIsoDiamond(ctx, gx, gy, size, size);
     ctx.fillStyle = valid ? 'rgba(34, 197, 94, 0.38)' : 'rgba(239, 68, 68, 0.42)';
@@ -1558,7 +2494,7 @@ export function renderVillageCanvas(
 
     // Draw defense range preview at hovered ghost position
     if (isEditing && isDefenseBuilding(ghostType)) {
-      const lvStats = BUILDING_CATALOG[ghostType].levels[Math.max(0, ghostLevel - 1)];
+      const lvStats = getBuildingLevelStats(ghostType, Math.max(1, ghostLevel));
       if (lvStats?.range) {
         const c = gridToWorld(gx + size / 2, gy + size / 2);
         ctx.strokeStyle = valid
@@ -1630,10 +2566,137 @@ export function renderBattleCanvas(
 
   drawTerrain(ctx, timeSec);
 
-  // Red deployment boundary around intact buildings when a troop/reinforcement is selected
+  // Night Raid moonlight atmosphere and torchlight glows
+  if (battle.isNightRaid) {
+    ctx.save();
+    drawIsoDiamond(ctx, 0, 0, GRID_SIZE, GRID_SIZE);
+    ctx.fillStyle = 'rgba(8, 16, 42, 0.46)';
+    ctx.fill();
+
+    // Warm torchlight / lantern glows around defenses and Town Hall
+    for (const b of battle.buildings) {
+      if (b.destroyed) continue;
+      if (isDefenseBuilding(b.type) || b.type === 'town_hall') {
+        const c = gridToWorld(b.gx + b.size / 2, b.gy + b.size / 2);
+        const rad = b.type === 'town_hall' ? 130 : 85;
+        const grad = ctx.createRadialGradient(c.x, c.y, 8, c.x, c.y, rad);
+        grad.addColorStop(0, 'rgba(251, 191, 36, 0.28)');
+        grad.addColorStop(0.5, 'rgba(245, 158, 11, 0.1)');
+        grad.addColorStop(1, 'rgba(245, 158, 11, 0)');
+        ctx.fillStyle = grad;
+        ctx.beginPath();
+        ctx.ellipse(c.x, c.y, rad, rad * 0.5, 0, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+    ctx.restore();
+  }
+
+  if (battle.isTroopBattleMode) {
+    ctx.save();
+    // River channel across center (gy = 13..15)
+    drawIsoDiamond(ctx, 0, 13.0, GRID_SIZE, 2.0);
+    ctx.fillStyle = '#0284c7';
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(186, 230, 253, 0.55)';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+
+    // Animated water ripples
+    ctx.strokeStyle = 'rgba(224, 242, 254, 0.45)';
+    ctx.lineWidth = 1.6;
+    for (let rx = 1.5; rx < GRID_SIZE - 1; rx += 3.2) {
+      const shift = Math.sin(timeSec * 2.2 + rx) * 0.45;
+      const wp1 = gridToWorld(rx + shift, 13.8);
+      const wp2 = gridToWorld(rx + 1.4 + shift, 14.2);
+      ctx.beginPath();
+      ctx.moveTo(wp1.x, wp1.y);
+      ctx.lineTo(wp2.x, wp2.y);
+      ctx.stroke();
+    }
+
+    // Left Bridge (gx = 6..9) and Right Bridge (gx = 19..22)
+    for (const bxStart of [6.0, 19.0]) {
+      drawIsoDiamond(ctx, bxStart, 12.8, 3.0, 2.4);
+      ctx.fillStyle = '#92400e';
+      ctx.fill();
+      ctx.strokeStyle = '#fbbf24';
+      ctx.lineWidth = 2.2;
+      ctx.stroke();
+
+      // Wooden plank lines
+      ctx.strokeStyle = 'rgba(254, 243, 199, 0.35)';
+      ctx.lineWidth = 1.4;
+      for (let py = 13.15; py <= 14.95; py += 0.45) {
+        const pl1 = gridToWorld(bxStart + 0.15, py);
+        const pl2 = gridToWorld(bxStart + 2.85, py);
+        ctx.beginPath();
+        ctx.moveTo(pl1.x, pl1.y);
+        ctx.lineTo(pl2.x, pl2.y);
+        ctx.stroke();
+      }
+    }
+
+    // Show Blue deploy zone & Red locked zone when holding a non-spell card
+    if (
+      battle.phase !== 'ended' &&
+      battle.selectedCard &&
+      battle.selectedCard.kind !== 'spell' &&
+      battle.selectedCard.kind !== 'flare'
+    ) {
+      const leftDown = battle.buildings.some(
+        (b) => !b.friendlyTeam && b.isPrincessTower && b.crLane === 'left' && b.destroyed
+      );
+      const rightDown = battle.buildings.some(
+        (b) => !b.friendlyTeam && b.isPrincessTower && b.crLane === 'right' && b.destroyed
+      );
+
+      // Valid Blue territory (south half)
+      drawIsoDiamond(ctx, 0.5, 15.15, GRID_SIZE - 1, GRID_SIZE - 15.65);
+      ctx.fillStyle = 'rgba(59, 130, 246, 0.10)';
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(96, 165, 250, 0.45)';
+      ctx.lineWidth = 1.6;
+      ctx.stroke();
+
+      // Locked vs Unlocked North halves
+      if (!leftDown) {
+        drawIsoDiamond(ctx, 0.5, 0.5, 13.5, 12.35);
+        ctx.fillStyle = 'rgba(239, 68, 68, 0.12)';
+        ctx.fill();
+      } else {
+        drawIsoDiamond(ctx, 0.5, 8.5, 13.5, 4.35);
+        ctx.fillStyle = 'rgba(59, 130, 246, 0.14)';
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(96, 165, 250, 0.55)';
+        ctx.stroke();
+      }
+      if (!rightDown) {
+        drawIsoDiamond(ctx, 14.0, 0.5, 13.5, 12.35);
+        ctx.fillStyle = 'rgba(239, 68, 68, 0.12)';
+        ctx.fill();
+      } else {
+        drawIsoDiamond(ctx, 14.0, 8.5, 13.5, 4.35);
+        ctx.fillStyle = 'rgba(59, 130, 246, 0.14)';
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(96, 165, 250, 0.55)';
+        ctx.stroke();
+      }
+    }
+    ctx.restore();
+  }
+
+  // Red deployment boundary around intact visible buildings when a troop/reinforcement/hero is selected
+  const heroNeedsDeploy =
+    battle.selectedCard?.kind === 'hero' &&
+    (battle.selectedCard.heroType === 'barbarian_king'
+      ? !battle.heroKingDeployed
+      : !battle.heroQueenDeployed);
   if (
+    !battle.isTroopBattleMode &&
     (battle.selectedCard?.kind === 'troop' ||
-      battle.selectedCard?.kind === 'reinforcement') &&
+      battle.selectedCard?.kind === 'reinforcement' ||
+      heroNeedsDeploy) &&
     battle.phase !== 'ended'
   ) {
     ctx.fillStyle = 'rgba(239, 68, 68, 0.14)';
@@ -1641,6 +2704,8 @@ export function renderBattleCanvas(
     ctx.lineWidth = 1.5;
     for (const b of battle.buildings) {
       if (b.destroyed) continue;
+      if (b.isHiddenTrap) continue;
+      if (b.isHiddenDefense && !b.revealed) continue;
       drawIsoDiamond(ctx, b.gx - 0.85, b.gy - 0.85, b.size + 1.7, b.size + 1.7);
       ctx.fill();
       ctx.stroke();
@@ -1655,13 +2720,133 @@ export function renderBattleCanvas(
     const rx = sp.radius * (TILE_W / 2) * 1.42 * pulse;
     const ry = sp.radius * (TILE_H / 2) * 1.42 * pulse;
 
-    ctx.fillStyle = sp.type === 'heal' ? 'rgba(250, 204, 21, 0.22)' : 'rgba(168, 85, 247, 0.24)';
+    ctx.fillStyle =
+      sp.type === 'heal'
+        ? 'rgba(250, 204, 21, 0.22)'
+        : sp.type === 'rage'
+          ? 'rgba(168, 85, 247, 0.24)'
+          : sp.type === 'jump'
+            ? 'rgba(74, 222, 128, 0.24)'
+            : sp.type === 'freeze'
+              ? 'rgba(34, 211, 238, 0.26)'
+              : 'rgba(56, 189, 248, 0.28)';
     ctx.strokeStyle = sDef.color;
     ctx.lineWidth = 3;
     ctx.beginPath();
     ctx.ellipse(c.x, c.y, rx, ry, 0, 0, Math.PI * 2);
     ctx.fill();
     ctx.stroke();
+
+    if (sp.type === 'freeze') {
+      ctx.strokeStyle = 'rgba(207, 250, 254, 0.72)';
+      ctx.lineWidth = 1.6;
+      for (let i = 0; i < 6; i++) {
+        const ang = (i * Math.PI) / 3 + sp.pulsePhase * 0.2;
+        ctx.beginPath();
+        ctx.moveTo(c.x, c.y);
+        ctx.lineTo(c.x + Math.cos(ang) * rx * 0.65, c.y + Math.sin(ang) * ry * 0.65);
+        ctx.stroke();
+      }
+    } else if (sp.type === 'lightning') {
+      ctx.strokeStyle = '#fef08a';
+      ctx.lineWidth = 2.4;
+      ctx.beginPath();
+      ctx.moveTo(c.x - 10, c.y - 34);
+      ctx.lineTo(c.x + 2, c.y - 12);
+      ctx.lineTo(c.x - 4, c.y - 10);
+      ctx.lineTo(c.x + 8, c.y + 8);
+      ctx.stroke();
+    }
+  }
+
+  // Active Target Flare pulsing beacon on battlefield
+  if (battle.activeFlare && battle.activeFlare.remainingSec > 0) {
+    const fl = battle.activeFlare;
+    const c = gridToWorld(fl.x, fl.y);
+    const pulse = (timeSec * 1.8) % 1;
+    const rxBase = 34 + pulse * 44;
+    const ryBase = 17 + pulse * 22;
+    ctx.save();
+    ctx.fillStyle = 'rgba(249, 115, 22, 0.18)';
+    ctx.strokeStyle = '#fb923c';
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.ellipse(c.x, c.y, 44, 22, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.globalAlpha = Math.max(0.15, 1 - pulse);
+    ctx.strokeStyle = '#fde047';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.ellipse(c.x, c.y, rxBase, ryBase, 0, 0, Math.PI * 2);
+    ctx.stroke();
+
+    // Vertical light pillar
+    ctx.globalAlpha = 0.72;
+    const beamGrad = ctx.createLinearGradient(c.x, c.y, c.x, c.y - 78);
+    beamGrad.addColorStop(0, 'rgba(251, 146, 60, 0.85)');
+    beamGrad.addColorStop(1, 'rgba(250, 204, 21, 0)');
+    ctx.strokeStyle = beamGrad;
+    ctx.lineWidth = 6;
+    ctx.beginPath();
+    ctx.moveTo(c.x, c.y);
+    ctx.lineTo(c.x, c.y - 78);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  // Pending Enemy Garrison Beacon on CC / TH
+  if (
+    !battle.isNightRaid &&
+    !battle.enemyGarrisonReleased &&
+    (battle.enemyGarrison?.length ?? 0) > 0 &&
+    battle.enemyGarrisonAnchor &&
+    battle.phase !== 'ended'
+  ) {
+    const c = gridToWorld(battle.enemyGarrisonAnchor.gx, battle.enemyGarrisonAnchor.gy);
+    const pulse = 0.5 + 0.5 * Math.sin(timeSec * 3.8);
+    ctx.save();
+    ctx.strokeStyle = `rgba(249, 115, 22, ${0.42 + pulse * 0.35})`;
+    ctx.lineWidth = 2;
+    ctx.setLineDash([5, 4]);
+    ctx.beginPath();
+    ctx.ellipse(c.x, c.y, 46 + pulse * 6, 23 + pulse * 3, 0, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.restore();
+  }
+
+  // Town Hall Core Overload Pulse Aura
+  if ((battle.defenseOverdriveTimer ?? 0) > 0 && battle.phase !== 'ended') {
+    const thBld = battle.buildings.find((tb) => tb.type === 'town_hall');
+    if (thBld) {
+      const thC = gridToWorld(thBld.gx + thBld.size / 2, thBld.gy + thBld.size / 2);
+      const wave = (timeSec * 1.6) % 1;
+      ctx.save();
+      ctx.strokeStyle = `rgba(239, 68, 68, ${Math.max(0.18, 0.78 - wave * 0.6)})`;
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.ellipse(thC.x, thC.y, 60 + wave * 180, 30 + wave * 90, 0, 0, Math.PI * 2);
+      ctx.stroke();
+      for (const db of battle.buildings) {
+        if (db.destroyed || !isDefenseBuilding(db.type)) continue;
+        if (db.isHiddenDefense && !db.revealed) continue;
+        const dx = db.gx + db.size / 2 - (thBld.gx + thBld.size / 2);
+        const dy = db.gy + db.size / 2 - (thBld.gy + thBld.size / 2);
+        if (Math.hypot(dx, dy) <= 8.5) {
+          const dc = gridToWorld(db.gx + db.size / 2, db.gy + db.size / 2);
+          ctx.fillStyle = 'rgba(249, 115, 22, 0.22)';
+          ctx.strokeStyle = 'rgba(251, 146, 60, 0.85)';
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.ellipse(dc.x, dc.y, 26, 13, 0, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+        }
+      }
+      ctx.restore();
+    }
   }
 
   // Mortar landing telegraph ring
@@ -1689,9 +2874,22 @@ export function renderBattleCanvas(
   }
 
   for (const b of battle.buildings) {
+    // Keep untriggered hidden traps & unrevealed Hidden Teslas invisible during raids
+    if (b.isHiddenTrap && !b.triggered) continue;
+    if (b.isHiddenDefense && !b.revealed) continue;
+    if (b.isHiddenTrap && b.triggered && (b.triggerAnimTimer ?? 0) <= 0) continue;
+
     groundItems.push({
       depth: b.gx + b.gy + b.size,
       draw: () => {
+        if (battle.isTroopBattleMode && !b.destroyed) {
+          drawIsoDiamond(ctx, b.gx - 0.12, b.gy - 0.12, b.size + 0.24, b.size + 0.24);
+          ctx.fillStyle = b.friendlyTeam ? 'rgba(59, 130, 246, 0.24)' : 'rgba(239, 68, 68, 0.24)';
+          ctx.fill();
+          ctx.strokeStyle = b.friendlyTeam ? '#3b82f6' : '#ef4444';
+          ctx.lineWidth = 2.4;
+          ctx.stroke();
+        }
         drawBuildingVisual(ctx, {
           type: b.type,
           level: b.level,
@@ -1702,8 +2900,28 @@ export function renderBattleCanvas(
           turretAngle: b.turretAngle,
           recoil: b.fireRecoilTimer > 0 ? b.fireRecoilTimer / 0.16 : 0,
           hitFlash: b.hitFlashTimer > 0,
-          destroyed: b.destroyed,
+          destroyed: b.isHiddenTrap ? false : b.destroyed,
+          frozenTimer: b.frozenTimer,
+          stunTimer: b.stunTimer,
+          triggered: b.triggered,
+          triggerAnimTimer: b.triggerAnimTimer,
         });
+
+        // Clash Royale King / Princess Tower team tag & HP bar
+        if (battle.isTroopBattleMode && !b.destroyed && (b.isKingTower || b.isPrincessTower)) {
+          const c = gridToWorld(b.gx + b.size / 2, b.gy + b.size / 2);
+          const tagY = c.y - SPRITE_FIT[b.type].topAnchorOffset - 6;
+          ctx.fillStyle = b.friendlyTeam ? 'rgba(30, 64, 175, 0.92)' : 'rgba(153, 27, 27, 0.92)';
+          ctx.strokeStyle = '#fef08a';
+          ctx.lineWidth = 1.2;
+          ctx.fillRect(c.x - 24, tagY - 9, 48, 16);
+          ctx.strokeRect(c.x - 24, tagY - 9, 48, 16);
+          ctx.fillStyle = '#ffffff';
+          ctx.font = 'bold 10px system-ui, sans-serif';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(b.isKingTower ? '👑 国王' : '🏰 公主', c.x, tagY - 1);
+        }
 
         // Damaged building HP bar
         if (!b.destroyed && b.hp < b.maxHp) {
@@ -1712,7 +2930,12 @@ export function renderBattleCanvas(
           const barY = c.y - SPRITE_FIT[b.type].topAnchorOffset + 6;
           ctx.fillStyle = 'rgba(15, 23, 42, 0.85)';
           ctx.fillRect(c.x - barW / 2, barY, barW, 5);
-          ctx.fillStyle = b.hp / b.maxHp > 0.4 ? '#22c55e' : '#ef4444';
+          ctx.fillStyle =
+            battle.isTroopBattleMode && !b.friendlyTeam
+              ? '#ef4444'
+              : b.hp / b.maxHp > 0.4
+                ? '#22c55e'
+                : '#ef4444';
           ctx.fillRect(c.x - barW / 2 + 0.5, barY + 0.5, (barW - 1) * (b.hp / b.maxHp), 4);
         }
       },
@@ -1723,7 +2946,17 @@ export function renderBattleCanvas(
     if (tr.dead && tr.koTimer <= 0) continue;
     const item: DrawItem = {
       depth: tr.x + tr.y + 0.3,
-      draw: () => drawTroopSprite(ctx, tr, timeSec),
+      draw: () => {
+        if (battle.isTroopBattleMode && !tr.dead && !tr.defendingTeam) {
+          const tp = gridToWorld(tr.x, tr.y);
+          ctx.strokeStyle = 'rgba(59, 130, 246, 0.9)';
+          ctx.lineWidth = 2.2;
+          ctx.beginPath();
+          ctx.ellipse(tp.x, tp.y + 2, 16, 8, 0, 0, Math.PI * 2);
+          ctx.stroke();
+        }
+        drawTroopSprite(ctx, tr, timeSec);
+      },
     };
     if (tr.isAir) airItems.push(item);
     else groundItems.push(item);
@@ -1739,6 +2972,26 @@ export function renderBattleCanvas(
   for (const pr of battle.projectiles) {
     const pos = gridToWorld(pr.x, pr.y);
     const arcZ = Math.sin(Math.min(1, pr.progress) * Math.PI) * pr.arcHeight * 24;
+
+    if (pr.kind === 'tesla_zap') {
+      const startPos = gridToWorld(pr.startX, pr.startY);
+      const endPos = gridToWorld(pr.targetX, pr.targetY);
+      const midX = (startPos.x + endPos.x) / 2 + Math.sin(timeSec * 45) * 6;
+      const midY = (startPos.y + endPos.y) / 2 - 22;
+      ctx.save();
+      ctx.strokeStyle = '#38bdf8';
+      ctx.lineWidth = 3.5;
+      ctx.beginPath();
+      ctx.moveTo(startPos.x, startPos.y - 34);
+      ctx.lineTo(midX, midY);
+      ctx.lineTo(endPos.x, endPos.y - 10);
+      ctx.stroke();
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 1.4;
+      ctx.stroke();
+      ctx.restore();
+      continue;
+    }
 
     // Shadow on ground
     ctx.fillStyle = 'rgba(0, 0, 0, 0.25)';
@@ -1764,6 +3017,55 @@ export function renderBattleCanvas(
       ctx.beginPath();
       ctx.arc(pos.x, pos.y - arcZ - 12, 5, 0, Math.PI * 2);
       ctx.fill();
+    } else if (pr.kind === 'minion_bolt') {
+      ctx.fillStyle = '#0284c7';
+      ctx.strokeStyle = '#bae6fd';
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.arc(pos.x, pos.y - arcZ - 16, 4.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+    } else if (pr.kind === 'queen_arrow') {
+      if (pr.isPiercing) {
+        const startPos = gridToWorld(pr.startX, pr.startY);
+        const endPos = gridToWorld(pr.targetX, pr.targetY);
+        ctx.save();
+        ctx.strokeStyle = 'rgba(56, 189, 248, 0.95)';
+        ctx.lineWidth = 5;
+        ctx.beginPath();
+        ctx.moveTo(startPos.x, startPos.y - 16);
+        ctx.lineTo(endPos.x, endPos.y - 16);
+        ctx.stroke();
+        ctx.strokeStyle = '#fef08a';
+        ctx.lineWidth = 2;
+        ctx.stroke();
+        ctx.restore();
+      } else {
+        ctx.strokeStyle = pr.isCrit ? '#fbbf24' : (pr.ricochetRemaining ?? 0) > 0 ? '#38bdf8' : '#e879f9';
+        ctx.lineWidth = pr.isCrit ? 3.8 : 3;
+        ctx.beginPath();
+        ctx.moveTo(pos.x - 6, pos.y - arcZ - 11);
+        ctx.lineTo(pos.x + 6, pos.y - arcZ - 14);
+        ctx.stroke();
+        ctx.fillStyle = pr.isCrit ? '#ffffff' : '#fde047';
+        ctx.beginPath();
+        ctx.arc(pos.x + 6, pos.y - arcZ - 14, pr.isCrit ? 3.0 : 2.4, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    } else if (pr.kind === 'bomb') {
+      // Grenadier lobbed bomb with sparking fuse
+      ctx.fillStyle = '#1e1b4b';
+      ctx.strokeStyle = '#f97316';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.arc(pos.x, pos.y - arcZ - 10, 5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      // Fuse spark
+      ctx.fillStyle = '#fbbf24';
+      ctx.beginPath();
+      ctx.arc(pos.x + 2, pos.y - arcZ - 15, 2, 0, Math.PI * 2);
+      ctx.fill();
     } else {
       // Arrow
       ctx.strokeStyle = '#fef08a';
@@ -1788,17 +3090,337 @@ export function renderBattleCanvas(
   }
   ctx.globalAlpha = 1;
 
+  // World-space Dual Hero Synergy shockwaves & King-Queen energy tether
+  if ((battle.synergyVfxTimer ?? 0) > 0 && battle.synergyVfxAnchor) {
+    const anchor = battle.synergyVfxAnchor;
+    const total = Math.max(0.01, battle.synergyVfxTotalSec ?? 2.4);
+    const p = Math.max(0, Math.min(1, 1 - (battle.synergyVfxTimer ?? 0) / total));
+    const anchorPos = gridToWorld(anchor.x, anchor.y);
+
+    // Primary golden isometric shockwave ring
+    if (p < 0.72) {
+      const rp = p / 0.72;
+      const rx = 24 + rp * 380;
+      const ry = rx * 0.5;
+      ctx.save();
+      ctx.globalAlpha = Math.max(0, 1 - rp) * 0.88;
+      ctx.strokeStyle = '#fde047';
+      ctx.lineWidth = Math.max(1.5, 5.5 * (1 - rp * 0.6));
+      ctx.beginPath();
+      ctx.ellipse(anchorPos.x, anchorPos.y, rx, ry, 0, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // Secondary royal-violet harmonic shockwave ring
+    if (p > 0.06 && p < 0.82) {
+      const rp2 = (p - 0.06) / 0.76;
+      const rx2 = 16 + rp2 * 300;
+      const ry2 = rx2 * 0.5;
+      ctx.save();
+      ctx.globalAlpha = Math.max(0, 1 - rp2) * 0.82;
+      ctx.strokeStyle = '#c084fc';
+      ctx.lineWidth = Math.max(1.5, 4.2 * (1 - rp2 * 0.55));
+      ctx.beginPath();
+      ctx.ellipse(anchorPos.x, anchorPos.y, rx2, ry2, 0, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // Live King-Queen celestial bond tether & hero power rings
+    if (p < 0.86) {
+      const liveKing = battle.troops.find(
+        (t) => t.isHero && t.heroKind === 'barbarian_king' && !t.defendingTeam && !t.dead
+      );
+      const liveQueen = battle.troops.find(
+        (t) => t.isHero && t.heroKind === 'archer_queen' && !t.defendingTeam && !t.dead
+      );
+      const kp = gridToWorld(liveKing ? liveKing.x : anchor.kingX, liveKing ? liveKing.y : anchor.kingY);
+      const qp = gridToWorld(liveQueen ? liveQueen.x : anchor.queenX, liveQueen ? liveQueen.y : anchor.queenY);
+      const tetherAlpha = Math.max(0, 1 - p / 0.86);
+
+      ctx.save();
+      ctx.globalAlpha = tetherAlpha * 0.75;
+      const grad = ctx.createLinearGradient(kp.x, kp.y - 18, qp.x, qp.y - 18);
+      grad.addColorStop(0, '#fbbf24');
+      grad.addColorStop(0.5, '#fef08a');
+      grad.addColorStop(1, '#c084fc');
+      ctx.strokeStyle = grad;
+      ctx.lineWidth = 4.5 + Math.sin(p * 32) * 1.4;
+      ctx.beginPath();
+      ctx.moveTo(kp.x, kp.y - 18);
+      ctx.lineTo(qp.x, qp.y - 18);
+      ctx.stroke();
+
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.moveTo(kp.x, kp.y - 18);
+      ctx.lineTo(qp.x, qp.y - 18);
+      ctx.stroke();
+
+      // Golden & Violet hero aura rings
+      ctx.strokeStyle = '#fbbf24';
+      ctx.lineWidth = 2.6;
+      ctx.beginPath();
+      ctx.ellipse(kp.x, kp.y, 26 + Math.sin(p * 24) * 4, 13 + Math.sin(p * 24) * 2, 0, 0, Math.PI * 2);
+      ctx.stroke();
+
+      ctx.strokeStyle = '#e879f9';
+      ctx.beginPath();
+      ctx.ellipse(qp.x, qp.y, 24 + Math.cos(p * 24) * 4, 12 + Math.cos(p * 24) * 2, 0, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
+  }
+
   // Hover deploy cursor
   if (hoverGrid && battle.selectedCard && battle.phase !== 'ended') {
     const pos = gridToWorld(hoverGrid.gx, hoverGrid.gy);
-    ctx.strokeStyle = battle.selectedCard.kind === 'spell' ? '#c084fc' : '#4ade80';
+    ctx.strokeStyle =
+      battle.selectedCard.kind === 'flare'
+        ? '#fb923c'
+        : battle.selectedCard.kind === 'spell'
+          ? '#c084fc'
+          : battle.selectedCard.kind === 'hero'
+            ? '#facc15'
+            : '#4ade80';
+    ctx.lineWidth = battle.selectedCard.kind === 'flare' ? 2.5 : 2;
+    ctx.beginPath();
+    ctx.ellipse(
+      pos.x,
+      pos.y,
+      battle.selectedCard.kind === 'flare' ? 26 : 14,
+      battle.selectedCard.kind === 'flare' ? 13 : 7,
+      0,
+      0,
+      Math.PI * 2
+    );
+    ctx.stroke();
+  }
+
+  // Tactical Lightning target reticle in Night Raid
+  if (
+    hoverGrid &&
+    battle.isNightRaid &&
+    battle.nightRaidConfig?.selectedTacticalSkill === 'lightning' &&
+    battle.phase !== 'ended'
+  ) {
+    const pos = gridToWorld(hoverGrid.gx, hoverGrid.gy);
+    const rx = 3.4 * (TILE_W / 2);
+    const ry = 3.4 * (TILE_H / 2);
+    ctx.fillStyle = 'rgba(56, 189, 248, 0.15)';
+    ctx.strokeStyle = '#38bdf8';
     ctx.lineWidth = 2;
     ctx.beginPath();
-    ctx.ellipse(pos.x, pos.y, 14, 7, 0, 0, Math.PI * 2);
+    ctx.ellipse(pos.x, pos.y, rx, ry, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.strokeStyle = '#fde047';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(pos.x - 14, pos.y);
+    ctx.lineTo(pos.x + 14, pos.y);
+    ctx.moveTo(pos.x, pos.y - 10);
+    ctx.lineTo(pos.x, pos.y + 10);
     ctx.stroke();
   }
 
   ctx.restore();
+
+  // Full-screen Dual Hero Synergy ("王权风暴") VFX Sequence & Time-Dilation Overlay
+  const hasActiveScreenParticles = Boolean(
+    pools.screenParticles && pools.screenParticles.some((sp) => sp.active)
+  );
+  const vfxRem = battle.synergyVfxTimer ?? 0;
+  const tdRem = battle.timeDilationTimer ?? 0;
+  if (vfxRem > 0 || tdRem > 0 || hasActiveScreenParticles) {
+    const totalVfx = Math.max(0.01, battle.synergyVfxTotalSec ?? 2.4);
+    const vfxProg = vfxRem > 0 ? Math.max(0, Math.min(1, 1 - vfxRem / totalVfx)) : 1;
+    const totalTd = Math.max(0.01, battle.timeDilationTotalSec ?? 1.05);
+    const tdRatio = tdRem > 0 ? Math.max(0, Math.min(1, tdRem / totalTd)) : 0;
+
+    ctx.save();
+
+    // 1. Time-dilation royal indigo-gold edge vignette (keeps center clear)
+    const vignetteStrength = Math.max(
+      tdRatio * 0.72,
+      vfxRem > 0 ? Math.sin(Math.min(1, vfxProg * 1.1) * Math.PI) * 0.45 : 0
+    );
+    if (vignetteStrength > 0.02) {
+      const cx = width * 0.5;
+      const cy = height * 0.5;
+      const rInner = Math.min(width, height) * 0.28;
+      const rOuter = Math.hypot(cx, cy);
+      const vig = ctx.createRadialGradient(cx, cy, rInner, cx, cy, Math.max(rInner + 1, rOuter));
+      vig.addColorStop(0, 'rgba(20, 10, 42, 0)');
+      vig.addColorStop(0.58, `rgba(49, 16, 86, ${(0.28 * vignetteStrength).toFixed(3)})`);
+      vig.addColorStop(0.86, `rgba(24, 10, 52, ${(0.64 * vignetteStrength).toFixed(3)})`);
+      vig.addColorStop(1, `rgba(250, 204, 21, ${(0.18 * tdRatio).toFixed(3)})`);
+      ctx.fillStyle = vig;
+      ctx.fillRect(0, 0, width, height);
+    }
+
+    // 2. Initial crisp impact flash
+    if (vfxRem > 0 && vfxProg < 0.14) {
+      const flashAlpha = (1 - vfxProg / 0.14) * 0.38;
+      const flashGrad = ctx.createRadialGradient(
+        width * 0.5,
+        height * 0.5,
+        10,
+        width * 0.5,
+        height * 0.5,
+        Math.hypot(width, height) * 0.55
+      );
+      flashGrad.addColorStop(0, `rgba(254, 249, 195, ${flashAlpha.toFixed(3)})`);
+      flashGrad.addColorStop(0.6, `rgba(250, 204, 21, ${(flashAlpha * 0.55).toFixed(3)})`);
+      flashGrad.addColorStop(1, `rgba(192, 132, 252, ${(flashAlpha * 0.25).toFixed(3)})`);
+      ctx.fillStyle = flashGrad;
+      ctx.fillRect(0, 0, width, height);
+    }
+
+    // 3. Radial speed-lines framing the viewport during time-dilation
+    if (tdRem > 0 || (vfxRem > 0 && vfxProg < 0.48)) {
+      const lineStrength = tdRem > 0 ? Math.min(1, tdRatio * 1.35) : Math.max(0, 1 - vfxProg / 0.48);
+      const cx = width * 0.5;
+      const cy = height * 0.5;
+      const maxR = Math.hypot(cx, cy);
+      ctx.save();
+      ctx.lineCap = 'round';
+      for (let i = 0; i < 28; i++) {
+        const ang = (i / 28) * Math.PI * 2 + vfxProg * 0.35;
+        const innerFrac = 0.56 + ((i % 4) * 0.06) + Math.sin(vfxProg * 18 + i) * 0.03;
+        const r0 = maxR * innerFrac;
+        const r1 = maxR * 1.03;
+        ctx.globalAlpha = (0.28 + (i % 3) * 0.12) * lineStrength;
+        ctx.strokeStyle = i % 3 === 0 ? '#fde047' : i % 3 === 1 ? '#e879f9' : '#ffffff';
+        ctx.lineWidth = i % 2 === 0 ? 2.2 : 1.4;
+        ctx.beginPath();
+        ctx.moveTo(cx + Math.cos(ang) * r0, cy + Math.sin(ang) * r0);
+        ctx.lineTo(cx + Math.cos(ang) * r1, cy + Math.sin(ang) * r1);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    // 4. Pooled screen-space particles (streaks, prism shards, embers, sparks)
+    if (pools.screenParticles) {
+      for (const sp of pools.screenParticles) {
+        if (!sp.active) continue;
+        const spProg = sp.maxLife > 0 ? Math.min(1, sp.life / sp.maxLife) : 1;
+        const fade = spProg < 0.14 ? spProg / 0.14 : Math.max(0, 1 - (spProg - 0.14) / 0.86);
+        const alpha = sp.alpha * fade;
+        if (alpha <= 0.01) continue;
+
+        const px = sp.nx * width;
+        const py = sp.ny * height;
+        ctx.save();
+        ctx.globalAlpha = alpha;
+        ctx.translate(px, py);
+
+        if (sp.kind === 'streak') {
+          ctx.rotate(sp.angle);
+          const len = sp.length ?? 46;
+          ctx.lineCap = 'round';
+          ctx.strokeStyle = sp.color;
+          ctx.lineWidth = sp.size * 1.8;
+          ctx.beginPath();
+          ctx.moveTo(-len * 0.65, 0);
+          ctx.lineTo(len * 0.35, 0);
+          ctx.stroke();
+
+          ctx.strokeStyle = '#ffffff';
+          ctx.lineWidth = Math.max(1, sp.size * 0.65);
+          ctx.beginPath();
+          ctx.moveTo(-len * 0.45, 0);
+          ctx.lineTo(len * 0.35, 0);
+          ctx.stroke();
+        } else if (sp.kind === 'shard') {
+          ctx.rotate(sp.angle);
+          const r = sp.size;
+          ctx.fillStyle = sp.color;
+          ctx.beginPath();
+          ctx.moveTo(0, -r);
+          ctx.lineTo(r * 0.55, 0);
+          ctx.lineTo(0, r);
+          ctx.lineTo(-r * 0.55, 0);
+          ctx.closePath();
+          ctx.fill();
+          ctx.strokeStyle = '#ffffff';
+          ctx.lineWidth = 1;
+          ctx.stroke();
+        } else if (sp.kind === 'spark') {
+          ctx.rotate(sp.angle);
+          const r = sp.size;
+          ctx.strokeStyle = sp.color;
+          ctx.lineWidth = 1.8;
+          ctx.beginPath();
+          ctx.moveTo(-r, 0);
+          ctx.lineTo(r, 0);
+          ctx.moveTo(0, -r);
+          ctx.lineTo(0, r);
+          ctx.stroke();
+        } else {
+          // ember
+          ctx.fillStyle = sp.color;
+          ctx.beginPath();
+          ctx.arc(0, 0, sp.size, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = '#ffffff';
+          ctx.beginPath();
+          ctx.arc(0, 0, sp.size * 0.42, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.restore();
+      }
+    }
+
+    // 5. Upper-third non-blocking royal crest ribbon & skill callout
+    if (vfxRem > 0 && vfxProg > 0.03 && vfxProg < 0.65) {
+      const localP = (vfxProg - 0.03) / 0.62;
+      const bannerAlpha =
+        localP < 0.18
+          ? localP / 0.18
+          : localP > 0.72
+            ? Math.max(0, (1 - localP) / 0.28)
+            : 1;
+      const yBanner = Math.round(height * 0.19);
+      const ribbonGrad = ctx.createLinearGradient(0, yBanner, width, yBanner);
+      ribbonGrad.addColorStop(0, 'rgba(88, 28, 135, 0)');
+      ribbonGrad.addColorStop(0.25, `rgba(88, 28, 135, ${(0.58 * bannerAlpha).toFixed(3)})`);
+      ribbonGrad.addColorStop(0.5, `rgba(180, 83, 9, ${(0.68 * bannerAlpha).toFixed(3)})`);
+      ribbonGrad.addColorStop(0.75, `rgba(88, 28, 135, ${(0.58 * bannerAlpha).toFixed(3)})`);
+      ribbonGrad.addColorStop(1, 'rgba(88, 28, 135, 0)');
+
+      ctx.save();
+      ctx.fillStyle = ribbonGrad;
+      ctx.fillRect(0, yBanner - 20, width, 40);
+
+      ctx.globalAlpha = bannerAlpha;
+      ctx.strokeStyle = 'rgba(253, 224, 71, 0.85)';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.moveTo(width * 0.18, yBanner - 20);
+      ctx.lineTo(width * 0.82, yBanner - 20);
+      ctx.moveTo(width * 0.18, yBanner + 20);
+      ctx.lineTo(width * 0.82, yBanner + 20);
+      ctx.stroke();
+
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.font = '900 18px "Plus Jakarta Sans", sans-serif';
+      ctx.lineJoin = 'round';
+      ctx.strokeStyle = '#1e0b36';
+      ctx.lineWidth = 5;
+      ctx.strokeText('⚔️ 王权风暴 · 审判誓约', width * 0.5, yBanner);
+      ctx.fillStyle = '#fef08a';
+      ctx.fillText('⚔️ 王权风暴 · 审判誓约', width * 0.5, yBanner);
+      ctx.restore();
+    }
+
+    ctx.restore();
+  }
 
   // Screen-space floating damage numbers & loot texts
   ctx.save();

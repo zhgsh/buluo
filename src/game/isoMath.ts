@@ -93,6 +93,10 @@ export function worldToScreen(
   };
 }
 
+export function getVillageCenterWorld(gridSize = GRID_SIZE): { x: number; y: number } {
+  return gridToWorld(gridSize / 2, gridSize / 2);
+}
+
 /**
  * Checks whether a building of `size x size` can be placed at integer grid cell (gx, gy).
  */
@@ -101,10 +105,11 @@ export function canPlaceBuilding(
   gy: number,
   size: number,
   buildings: PlacedBuilding[],
-  ignoreBuildingId?: string
+  ignoreBuildingId?: string,
+  gridSize = GRID_SIZE
 ): boolean {
   if (!Number.isInteger(gx) || !Number.isInteger(gy)) return false;
-  if (gx < 0 || gy < 0 || gx + size > GRID_SIZE || gy + size > GRID_SIZE) {
+  if (gx < 0 || gy < 0 || gx + size > gridSize || gy + size > gridSize) {
     return false;
   }
 
@@ -127,15 +132,16 @@ export function findAvailableGridSpot(
   size: number,
   buildings: PlacedBuilding[],
   preferGx = 12,
-  preferGy = 12
+  preferGy = 12,
+  gridSize = GRID_SIZE
 ): { gx: number; gy: number } | null {
-  for (let radius = 0; radius <= GRID_SIZE; radius++) {
+  for (let radius = 0; radius <= gridSize; radius++) {
     for (let dx = -radius; dx <= radius; dx++) {
       for (let dy = -radius; dy <= radius; dy++) {
         if (Math.abs(dx) !== radius && Math.abs(dy) !== radius) continue;
         const gx = preferGx + dx;
         const gy = preferGy + dy;
-        if (canPlaceBuilding(gx, gy, size, buildings)) {
+        if (canPlaceBuilding(gx, gy, size, buildings, undefined, gridSize)) {
           return { gx, gy };
         }
       }

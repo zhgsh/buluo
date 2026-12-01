@@ -1,0 +1,223 @@
+{
+  "entities": {
+    "VillageProfile": {
+      "title": "VillageProfile",
+      "description": "Public online village matchmaking profile and saved defensive layout for real-time player-vs-player raids (contains no PII).",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID matching the document ID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "commanderName": {
+          "type": "string",
+          "description": "Public in-game commander display name.",
+          "minLength": 1,
+          "maxLength": 36
+        },
+        "clanName": {
+          "type": "string",
+          "description": "Public clan name string.",
+          "minLength": 0,
+          "maxLength": 36
+        },
+        "townHallLevel": {
+          "type": "integer",
+          "description": "Current Town Hall level (1-15)."
+        },
+        "trophies": {
+          "type": "integer",
+          "description": "Current competitive trophy count."
+        },
+        "defensePower": {
+          "type": "integer",
+          "description": "Calculated defensive strength rating of the village layout."
+        },
+        "buildingCount": {
+          "type": "integer",
+          "description": "Total number of placed buildings in the defensive layout."
+        },
+        "lootGoldPool": {
+          "type": "integer",
+          "description": "Estimated raidable Gold reward pool."
+        },
+        "lootElixirPool": {
+          "type": "integer",
+          "description": "Estimated raidable Elixir reward pool."
+        },
+        "lootDarkElixirPool": {
+          "type": "integer",
+          "description": "Estimated raidable Dark Elixir reward pool."
+        },
+        "buildings": {
+          "type": "array",
+          "description": "Bounded defensive layout array (1..260 buildings) with type, level, gx, and gy."
+        },
+        "isMatchmakingOpen": {
+          "type": "boolean",
+          "description": "Whether the village is publicly listed in online matchmaking."
+        },
+        "isOnline": {
+          "type": "boolean",
+          "description": "Live online presence indicator updated via heartbeat."
+        },
+        "winsCount": {
+          "type": "integer",
+          "description": "Total online attack victories recorded by this commander."
+        },
+        "defensesCount": {
+          "type": "integer",
+          "description": "Total incoming challenges acknowledged by this commander."
+        },
+        "lastActiveAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the latest online heartbeat."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Immutable server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the latest profile update."
+        }
+      },
+      "required": [
+        "uid",
+        "commanderName",
+        "clanName",
+        "townHallLevel",
+        "trophies",
+        "defensePower",
+        "buildingCount",
+        "lootGoldPool",
+        "lootElixirPool",
+        "lootDarkElixirPool",
+        "buildings",
+        "isMatchmakingOpen",
+        "isOnline",
+        "winsCount",
+        "defensesCount",
+        "lastActiveAt",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "BattleChallenge": {
+      "title": "BattleChallenge",
+      "description": "Immutable competitive PvP battle record created by an attacker against an online defender village.",
+      "type": "object",
+      "properties": {
+        "attackerUid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the attacking player.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "attackerName": {
+          "type": "string",
+          "description": "Public display name of the attacker.",
+          "minLength": 1,
+          "maxLength": 36
+        },
+        "attackerTH": {
+          "type": "integer",
+          "description": "Town Hall level of the attacker (1-15)."
+        },
+        "defenderUid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the defending village owner.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "defenderName": {
+          "type": "string",
+          "description": "Public display name of the defender.",
+          "minLength": 1,
+          "maxLength": 36
+        },
+        "defenderTH": {
+          "type": "integer",
+          "description": "Town Hall level of the defender (1-15)."
+        },
+        "stars": {
+          "type": "integer",
+          "description": "Battle stars earned (0-3)."
+        },
+        "destructionPercent": {
+          "type": "integer",
+          "description": "Destruction percentage achieved (0-100)."
+        },
+        "trophyDelta": {
+          "type": "integer",
+          "description": "Trophies gained or lost by the attacker (-50..50)."
+        },
+        "lootGold": {
+          "type": "integer",
+          "description": "Gold looted during the raid."
+        },
+        "lootElixir": {
+          "type": "integer",
+          "description": "Elixir looted during the raid."
+        },
+        "lootDarkElixir": {
+          "type": "integer",
+          "description": "Dark Elixir looted during the raid."
+        },
+        "durationSec": {
+          "type": "integer",
+          "description": "Battle duration in seconds (0-600)."
+        },
+        "status": {
+          "type": "string",
+          "description": "Terminal state of the battle record.",
+          "enum": ["recorded"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Immutable server creation timestamp."
+        }
+      },
+      "required": [
+        "attackerUid",
+        "attackerName",
+        "attackerTH",
+        "defenderUid",
+        "defenderName",
+        "defenderTH",
+        "stars",
+        "destructionPercent",
+        "trophyDelta",
+        "lootGold",
+        "lootElixir",
+        "lootDarkElixir",
+        "durationSec",
+        "status",
+        "createdAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/villages/{villageId}": {
+      "schema": {
+        "$ref": "#/entities/VillageProfile"
+      },
+      "description": "Searchable online player village snapshots keyed by owner UID."
+    },
+    "/battleChallenges/{challengeId}": {
+      "schema": {
+        "$ref": "#/entities/BattleChallenge"
+      },
+      "description": "Immutable real-time PvP battle records for attack history and defender alerts."
+    }
+  }
+}

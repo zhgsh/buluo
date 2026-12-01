@@ -420,51 +420,59 @@ class SoundEngine {
     gainPeak = 0.14,
     delay = 0
   ) {
-    const ctx = this.ensureContext();
-    if (!ctx) return;
-    const now = ctx.currentTime + delay;
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-    osc.type = type;
-    const jitter = 0.94 + Math.random() * 0.12;
-    osc.frequency.setValueAtTime(freqStart * jitter, now);
-    osc.frequency.exponentialRampToValueAtTime(Math.max(30, freqEnd * jitter), now + duration);
+    try {
+      const ctx = this.ensureContext();
+      if (!ctx) return;
+      const now = ctx.currentTime + delay;
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = type;
+      const jitter = 0.94 + Math.random() * 0.12;
+      osc.frequency.setValueAtTime(freqStart * jitter, now);
+      osc.frequency.exponentialRampToValueAtTime(Math.max(30, freqEnd * jitter), now + duration);
 
-    gain.gain.setValueAtTime(0.0001, now);
-    gain.gain.linearRampToValueAtTime(gainPeak, now + 0.015);
-    gain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
+      gain.gain.setValueAtTime(0.0001, now);
+      gain.gain.linearRampToValueAtTime(gainPeak, now + 0.015);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
 
-    osc.connect(gain);
-    gain.connect(ctx.destination);
-    osc.start(now);
-    osc.stop(now + duration + 0.02);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now);
+      osc.stop(now + duration + 0.02);
+    } catch {
+      // Ignore transient WebAudio context interruption errors
+    }
   }
 
   private playNoiseBurst(duration: number, filterFreq: number, gainPeak = 0.14) {
-    const ctx = this.ensureContext();
-    if (!ctx) return;
-    const sampleRate = ctx.sampleRate;
-    const length = Math.max(1, Math.floor(sampleRate * duration));
-    const buffer = ctx.createBuffer(1, length, sampleRate);
-    const data = buffer.getChannelData(0);
-    for (let i = 0; i < length; i++) {
-      data[i] = (Math.random() * 2 - 1) * Math.exp(-i / (length * 0.35));
+    try {
+      const ctx = this.ensureContext();
+      if (!ctx) return;
+      const sampleRate = ctx.sampleRate;
+      const length = Math.max(1, Math.floor(sampleRate * duration));
+      const buffer = ctx.createBuffer(1, length, sampleRate);
+      const data = buffer.getChannelData(0);
+      for (let i = 0; i < length; i++) {
+        data[i] = (Math.random() * 2 - 1) * Math.exp(-i / (length * 0.35));
+      }
+      const src = ctx.createBufferSource();
+      src.buffer = buffer;
+
+      const filter = ctx.createBiquadFilter();
+      filter.type = 'lowpass';
+      filter.frequency.value = filterFreq;
+
+      const gain = ctx.createGain();
+      gain.gain.setValueAtTime(gainPeak, ctx.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + duration);
+
+      src.connect(filter);
+      filter.connect(gain);
+      gain.connect(ctx.destination);
+      src.start();
+    } catch {
+      // Ignore transient WebAudio context interruption errors
     }
-    const src = ctx.createBufferSource();
-    src.buffer = buffer;
-
-    const filter = ctx.createBiquadFilter();
-    filter.type = 'lowpass';
-    filter.frequency.value = filterFreq;
-
-    const gain = ctx.createGain();
-    gain.gain.setValueAtTime(gainPeak, ctx.currentTime);
-    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + duration);
-
-    src.connect(filter);
-    filter.connect(gain);
-    gain.connect(ctx.destination);
-    src.start();
   }
 
   public playClick() {
@@ -537,9 +545,46 @@ class SoundEngine {
     });
   }
 
+  public playHorn() {
+    this.playTone(220, 260, 0.35, 'sawtooth', 0.14, 0);
+    this.playTone(330, 390, 0.45, 'sawtooth', 0.12, 0.12);
+  }
+
+  public playFanfare() {
+    const notes = [440, 554.37, 659.25, 880];
+    notes.forEach((n, idx) => {
+      this.playTone(n, n, 0.18, 'triangle', 0.14, idx * 0.09);
+    });
+  }
+
+  public playHealChime() {
+    this.playSpellCast(true);
+  }
+
   public playDefeat() {
     this.playTone(330, 220, 0.24, 'sawtooth', 0.1);
     this.playTone(220, 146.8, 0.35, 'sawtooth', 0.11, 0.18);
+  }
+
+  public playHeroDeploy() {
+    this.playTone(196, 261.6, 0.28, 'sawtooth', 0.16, 0);
+    this.playTone(261.6, 392, 0.35, 'sawtooth', 0.18, 0.08);
+    this.playTone(392, 523.25, 0.45, 'triangle', 0.2, 0.16);
+  }
+
+  public playHeroAbility() {
+    this.playTone(130, 260, 0.3, 'sawtooth', 0.2, 0);
+    this.playTone(392, 784, 0.4, 'triangle', 0.22, 0.08);
+    this.playNoiseBurst(0.28, 600, 0.18);
+  }
+
+  public playSynergyStorm() {
+    // Sub-bass time-dilation drop + ascending royal golden-violet chord
+    this.playTone(120, 42, 0.55, 'sawtooth', 0.22, 0);
+    this.playNoiseBurst(0.32, 780, 0.18);
+    this.playTone(392.0, 523.25, 0.34, 'triangle', 0.18, 0.05);
+    this.playTone(523.25, 659.25, 0.38, 'triangle', 0.18, 0.11);
+    this.playTone(659.25, 1046.5, 0.5, 'sine', 0.2, 0.17);
   }
 }
 

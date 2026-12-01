@@ -412,7 +412,7 @@ export function createSimulatedLayoutReply(
   const responder = alliance.members[Math.abs(village.buildings.length + village.townHallLevel) % alliance.members.length];
   const wallCount = village.buildings.filter((b) => b.type === 'wall').length;
   const defenseCount = village.buildings.filter((b) =>
-    ['cannon', 'archer_tower', 'mortar', 'air_defense', 'wizard_tower'].includes(b.type)
+    ['cannon', 'archer_tower', 'mortar', 'air_defense', 'wizard_tower', 'hidden_tesla'].includes(b.type)
   ).length;
 
   let feedback: string;

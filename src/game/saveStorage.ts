@@ -1,17 +1,34 @@
-import { createInitialVillage, SPELL_ORDER, TROOP_ORDER } from './catalog';
+import {
+  createInitialVillage,
+  getHeroKingStats,
+  getHeroQueenStats,
+  SPELL_ORDER,
+  TROOP_ORDER,
+} from './catalog';
 import {
   ensureDailyMissions,
   getLocalDateKey,
+  recordBattleMissions,
   recordMissionProgress,
 } from './dailyMissions';
+import { normalizeTutorialProgress } from './guideCatalog';
+import { recordClanWarPlayerAttack } from './clanWarLogic';
 import { appendBattleReplay } from './replayLogic';
-import type { BattleReplay, BattleResult, TroopType, VillageState } from './types';
+import type {
+  BattleReplay,
+  BattleResult,
+  HeroState,
+  SpellType,
+  TroopType,
+  VillageState,
+} from './types';
 import {
   cloneTrainingQueue,
   getResourceCaps,
   hasTrainingQueueEntries,
   tickVillage,
 } from './villageLogic';
+import { calculateBattleRelicShardReward } from './warRelicsAndTrials';
 
 export const SAVE_STORAGE_KEY = 'clash_of_realms_save_v1';
 
@@ -100,14 +117,71 @@ export function loadSavedVillage(
             goblin: 1,
             wall_breaker: 1,
             balloon: 1,
+            minion: 1,
+            hog_rider: 1,
+            valkyrie: 1,
           };
           const normalizedLevels: Partial<Record<TroopType, number>> = {
             ...defaultLevels,
             ...(caughtUp.troopLevels ?? {}),
           };
+          const defaultSpellLevels: Record<SpellType, number> = {
+            heal: 1,
+            rage: 1,
+            lightning: 1,
+            jump: 1,
+            freeze: 1,
+          };
+          const normalizedSpellLevels: Partial<Record<SpellType, number>> = {
+            ...defaultSpellLevels,
+            ...(caughtUp.spellLevels ?? {}),
+          };
+          const defaultArmy: Record<TroopType, number> = {
+            barbarian: 0,
+            archer: 0,
+            giant: 0,
+            goblin: 0,
+            wall_breaker: 0,
+            balloon: 0,
+            minion: 0,
+            hog_rider: 0,
+            valkyrie: 0,
+          };
+          const defaultSpells: Record<SpellType, number> = {
+            heal: 0,
+            rage: 0,
+            lightning: 0,
+            jump: 0,
+            freeze: 0,
+          };
           return {
             village: ensureDailyMissions(
-              { ...caughtUp, troopLevels: normalizedLevels },
+              {
+                ...caughtUp,
+                darkElixir: caughtUp.darkElixir ?? 0,
+                army: { ...defaultArmy, ...(caughtUp.army ?? {}) },
+                spells: { ...defaultSpells, ...(caughtUp.spells ?? {}) },
+                troopLevels: normalizedLevels,
+                spellLevels: normalizedSpellLevels,
+                clearedNightRaidStages: caughtUp.clearedNightRaidStages ?? [],
+                nightRaidStars: caughtUp.nightRaidStars ?? {},
+                nightRaidHighWave: caughtUp.nightRaidHighWave ?? 0,
+                clanWarStats: caughtUp.clanWarStats ?? {
+                  wins: 0,
+                  losses: 0,
+                  draws: 0,
+                  totalStars: 0,
+                },
+                tutorialProgress: normalizeTutorialProgress(caughtUp.tutorialProgress),
+                relicShards: caughtUp.relicShards ?? 15,
+                unlockedRelics:
+                  caughtUp.unlockedRelics && Object.keys(caughtUp.unlockedRelics).length > 0
+                    ? caughtUp.unlockedRelics
+                    : { vanguard_horn: 1 },
+                equippedRelic: caughtUp.equippedRelic ?? 'vanguard_horn',
+                clearedTrialStages: caughtUp.clearedTrialStages ?? [],
+                trialStars: caughtUp.trialStars ?? {},
+              },
               dateKey
             ),
             hasSave: true,
@@ -130,6 +204,99 @@ export function applyBattleResultToVillage(
   dateKey = getLocalDateKey(),
   replay?: BattleReplay
 ): VillageState {
+  // Friendly challenge: zero troop/spell/hero-recovery/loot/trophy cost!
+  if (r.isFriendlyChallenge) {
+    return ensureDailyMissions(
+      {
+        ...cur,
+        battleReplays: replay
+          ? appendBattleReplay(cur.battleReplays, replay)
+          : cur.battleReplays,
+      },
+      dateKey
+    );
+  }
+
+  // Trial challenge: zero troop/spell/reinforcement/hero-recovery/trophy cost, but pays loot + trial stars + relic shards!
+  if (r.isTrial) {
+    const caps = getResourceCaps(cur);
+    const prevCleared = cur.clearedTrialStages ?? [];
+    const stageId = r.trialStageId ?? 0;
+    const previouslyClearedTrial = stageId > 0 && prevCleared.includes(stageId);
+    const nextCleared =
+      stageId > 0 && r.victory && r.stars > 0 && !previouslyClearedTrial
+        ? [...prevCleared, stageId]
+        : prevCleared;
+    const nextTrialStars = { ...(cur.trialStars ?? {}) };
+    if (stageId > 0) {
+      nextTrialStars[stageId] = Math.max(nextTrialStars[stageId] ?? 0, r.stars);
+    }
+    const shardsEarned = calculateBattleRelicShardReward({
+      victory: r.victory,
+      stars: r.stars,
+      isTrial: true,
+      trialStageId: r.trialStageId,
+      previouslyClearedTrial,
+    });
+    let nextVillage = ensureDailyMissions(
+      {
+        ...cur,
+        gold: Math.min(caps.maxGold, cur.gold + r.lootGold),
+        elixir: Math.min(caps.maxElixir, cur.elixir + r.lootElixir),
+        darkElixir: Math.min(
+          caps.maxDarkElixir,
+          (cur.darkElixir ?? 0) + (r.lootDarkElixir ?? 0)
+        ),
+        relicShards: (cur.relicShards ?? 15) + shardsEarned,
+        clearedTrialStages: nextCleared,
+        trialStars: nextTrialStars,
+        battleReplays: replay
+          ? appendBattleReplay(cur.battleReplays, replay)
+          : cur.battleReplays,
+      },
+      dateKey
+    );
+    nextVillage = recordBattleMissions(nextVillage, r, undefined, dateKey);
+    return nextVillage;
+  }
+
+  // Troop battle mode: zero troop/spell/reinforcement/hero-recovery/trophy loss, but pays loot + troop battle stars + relic shards!
+  if (r.isTroopBattleMode) {
+    const caps = getResourceCaps(cur);
+    const prevCleared = cur.clearedTroopBattleStages ?? [];
+    const stageId = r.troopBattleStageId ?? 0;
+    const previouslyCleared = stageId > 0 && prevCleared.includes(stageId);
+    const nextCleared =
+      stageId > 0 && r.victory && r.stars > 0 && !previouslyCleared
+        ? [...prevCleared, stageId]
+        : prevCleared;
+    const nextTroopBattleStars = { ...(cur.troopBattleStars ?? {}) };
+    if (stageId > 0) {
+      nextTroopBattleStars[stageId] = Math.max(nextTroopBattleStars[stageId] ?? 0, r.stars);
+    }
+    const shardsEarned = r.rewardRelicShards ?? (r.victory ? 5 + r.stars * 3 : 0);
+    let nextVillage = ensureDailyMissions(
+      {
+        ...cur,
+        gold: Math.min(caps.maxGold, cur.gold + r.lootGold),
+        elixir: Math.min(caps.maxElixir, cur.elixir + r.lootElixir),
+        darkElixir: Math.min(
+          caps.maxDarkElixir,
+          (cur.darkElixir ?? 0) + (r.lootDarkElixir ?? 0)
+        ),
+        relicShards: (cur.relicShards ?? 15) + shardsEarned,
+        clearedTroopBattleStages: nextCleared,
+        troopBattleStars: nextTroopBattleStars,
+        battleReplays: replay
+          ? appendBattleReplay(cur.battleReplays, replay)
+          : cur.battleReplays,
+      },
+      dateKey
+    );
+    nextVillage = recordBattleMissions(nextVillage, r, undefined, dateKey);
+    return nextVillage;
+  }
+
   const caps = getResourceCaps(cur);
 
   const nextArmy = { ...cur.army };
@@ -171,16 +338,85 @@ export function applyBattleResultToVillage(
     spells: r.spellsUsed,
   });
 
+  // Barbarian King Health & Recovery update
+  let nextKing: HeroState | undefined = cur.barbarianKing ? { ...cur.barbarianKing } : undefined;
+  if (r.heroKingDeployed) {
+    const kingAltar = cur.buildings.find((b) => b.type === 'barbarian_king_altar' && b.level > 0);
+    const kingLevel = nextKing?.level ?? kingAltar?.level ?? 1;
+    const kingStats = getHeroKingStats(kingLevel);
+    const remainingHpPercent = r.heroKingRemainingHpPercent ?? 0;
+    if (remainingHpPercent < 100) {
+      const lostFrac = Math.max(0.1, (100 - remainingHpPercent) / 100);
+      const recoverySec = Math.max(15, Math.round(kingStats.recoveryTimeSec * lostFrac));
+      nextKing = {
+        level: kingLevel,
+        hpPercent: remainingHpPercent,
+        recoveringUntilMs: Date.now() + recoverySec * 1000,
+        recoveryTotalSec: recoverySec,
+        isSleeping: nextKing?.isSleeping ?? false,
+      };
+    } else {
+      nextKing = {
+        level: kingLevel,
+        hpPercent: 100,
+        recoveringUntilMs: undefined,
+        recoveryTotalSec: undefined,
+        isSleeping: nextKing?.isSleeping ?? false,
+      };
+    }
+  }
+
+  // Archer Queen Health & Recovery update
+  let nextQueen: HeroState | undefined = cur.archerQueen ? { ...cur.archerQueen } : undefined;
+  if (r.heroQueenDeployed) {
+    const queenAltar = cur.buildings.find((b) => b.type === 'archer_queen_altar' && b.level > 0);
+    const queenLevel = nextQueen?.level ?? queenAltar?.level ?? 1;
+    const queenStats = getHeroQueenStats(queenLevel);
+    const remainingHpPercent = r.heroQueenRemainingHpPercent ?? 0;
+    if (remainingHpPercent < 100) {
+      const lostFrac = Math.max(0.1, (100 - remainingHpPercent) / 100);
+      const recoverySec = Math.max(15, Math.round(queenStats.recoveryTimeSec * lostFrac));
+      nextQueen = {
+        level: queenLevel,
+        hpPercent: remainingHpPercent,
+        recoveringUntilMs: Date.now() + recoverySec * 1000,
+        recoveryTotalSec: recoverySec,
+        isSleeping: nextQueen?.isSleeping ?? false,
+      };
+    } else {
+      nextQueen = {
+        level: queenLevel,
+        hpPercent: 100,
+        recoveringUntilMs: undefined,
+        recoveryTotalSec: undefined,
+        isSleeping: nextQueen?.isSleeping ?? false,
+      };
+    }
+  }
+
+  const shardsEarned = calculateBattleRelicShardReward({
+    victory: r.victory,
+    stars: r.stars,
+    isFriendlyChallenge: r.isFriendlyChallenge,
+  });
+
   let updatedVillage: VillageState = ensureDailyMissions(
     {
       ...cur,
       gold: Math.min(caps.maxGold, cur.gold + r.lootGold),
       elixir: Math.min(caps.maxElixir, cur.elixir + r.lootElixir),
+      darkElixir: Math.min(
+        caps.maxDarkElixir,
+        (cur.darkElixir ?? 0) + (r.lootDarkElixir ?? 0)
+      ),
+      relicShards: (cur.relicShards ?? 15) + shardsEarned,
       trophies: Math.max(0, cur.trophies + r.trophyDelta),
       army: nextArmy,
       spells: nextSpells,
       clanReinforcements: nextReinforcements,
       campaignStars: nextCampaignStars,
+      barbarianKing: nextKing,
+      archerQueen: nextQueen,
       lastTrainingQueue: hasTrainingQueueEntries(battleQueue)
         ? battleQueue
         : cur.lastTrainingQueue,
@@ -191,12 +427,17 @@ export function applyBattleResultToVillage(
     dateKey
   );
 
-  if (r.stars > 0) {
-    updatedVillage = recordMissionProgress(updatedVillage, 'battle_stars', r.stars, dateKey);
+  if (r.isClanWar && r.clanWarTargetId) {
+    updatedVillage = recordClanWarPlayerAttack(
+      updatedVillage,
+      r.clanWarTargetId,
+      r.stars,
+      r.destructionPercent,
+      Date.now(),
+      replay?.id
+    );
   }
-  const totalLoot = r.lootGold + r.lootElixir;
-  if (totalLoot > 0) {
-    updatedVillage = recordMissionProgress(updatedVillage, 'loot_resources', totalLoot, dateKey);
-  }
+
+  updatedVillage = recordBattleMissions(updatedVillage, r, undefined, dateKey);
   return updatedVillage;
 }

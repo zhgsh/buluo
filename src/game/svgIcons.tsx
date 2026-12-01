@@ -43,6 +43,29 @@ export const ElixirIcon: React.FC<{ className?: string }> = ({ className = 'w-5 
   </svg>
 );
 
+export const DarkElixirIcon: React.FC<{ className?: string }> = ({ className = 'w-5 h-5' }) => (
+  <svg viewBox="0 0 24 24" className={className} aria-hidden="true">
+    <path
+      d="M12 2.2 C12 2.2 4.6 10.4 4.6 15.1 A7.4 7.4 0 0 0 19.4 15.1 C19.4 10.4 12 2.2 12 2.2 Z"
+      fill="#1e1b4b"
+      stroke="#09071a"
+      strokeWidth="1.8"
+      strokeLinejoin="round"
+    />
+    <path
+      d="M12 5.4 C12 5.4 6.6 11.4 6.6 15.1 A5.4 5.4 0 0 0 17.4 15.1 C17.4 11.4 12 5.4 12 5.4 Z"
+      fill="#581c87"
+    />
+    <path
+      d="M7.2 16.2 A5.2 5.2 0 0 0 16.8 16.2 A5.8 5.8 0 0 1 7.2 16.2 Z"
+      fill="#0f0722"
+      opacity="0.85"
+    />
+    <ellipse cx="9.2" cy="14" rx="1.6" ry="3.1" transform="rotate(-14 9.2 14)" fill="#c084fc" opacity="0.9" />
+    <circle cx="11.2" cy="8.5" r="0.9" fill="#e9d5ff" opacity="0.85" />
+  </svg>
+);
+
 export const GemIcon: React.FC<{ className?: string }> = ({ className = 'w-5 h-5' }) => (
   <svg viewBox="0 0 24 24" className={className} aria-hidden="true">
     <polygon
@@ -207,26 +230,60 @@ export const TroopBadgeIcon: React.FC<{ type: TroopType; className?: string }> =
           <rect x="14" y="25" width="8" height="5" fill="#78350f" stroke="#1c130b" strokeWidth="1.2" />
         </svg>
       );
+    case 'minion':
+      return (
+        <svg viewBox="0 0 36 36" className={className} aria-hidden="true">
+          <circle cx="18" cy="18" r="15" fill="#1e1b4b" stroke="#0f172a" strokeWidth="2" />
+          <polygon points="9,12 15,17 8,21" fill="#312e81" stroke="#0284c7" strokeWidth="1.2" />
+          <polygon points="27,12 21,17 28,21" fill="#312e81" stroke="#0284c7" strokeWidth="1.2" />
+          <circle cx="18" cy="19" r="7.5" fill="#0ea5e9" stroke="#0f172a" strokeWidth="1.4" />
+          <circle cx="15.5" cy="18" r="1.5" fill="#fef08a" />
+          <circle cx="20.5" cy="18" r="1.5" fill="#fef08a" />
+        </svg>
+      );
+    case 'hog_rider':
+      return (
+        <svg viewBox="0 0 36 36" className={className} aria-hidden="true">
+          <circle cx="18" cy="18" r="15" fill="#7c2d12" stroke="#291206" strokeWidth="2" />
+          <path d="M14 7 L18 4 L22 7 L22 14 L14 14 Z" fill="#1c1917" stroke="#f59e0b" strokeWidth="1.1" />
+          <circle cx="18" cy="18" r="7.5" fill="#9a3412" stroke="#291206" strokeWidth="1.4" />
+          <rect x="22" y="13" width="8" height="5" rx="1" fill="#94a3b8" stroke="#1e293b" strokeWidth="1.2" />
+        </svg>
+      );
+    case 'valkyrie':
+      return (
+        <svg viewBox="0 0 36 36" className={className} aria-hidden="true">
+          <circle cx="18" cy="18" r="15" fill="#881337" stroke="#310615" strokeWidth="2" />
+          <path d="M10 16 Q18 7 26 16" fill="#ea580c" stroke="#7c2d12" strokeWidth="1.6" />
+          <circle cx="18" cy="19" r="7" fill="#fed7aa" stroke="#451a03" strokeWidth="1.3" />
+          <path d="M8 22 C13 28 23 28 28 22" fill="none" stroke="#facc15" strokeWidth="2.4" strokeLinecap="round" />
+        </svg>
+      );
   }
 };
 
 export const SpellBadgeIcon: React.FC<{ type: SpellType; className?: string }> = ({
   type,
   className = 'w-9 h-9',
-}) => (
-  <svg viewBox="0 0 36 36" className={className} aria-hidden="true">
-    <rect x="14" y="5" width="8" height="4" rx="1" fill="#b45309" stroke="#1c130b" strokeWidth="1.4" />
-    <circle
-      cx="18"
-      cy="20"
-      r="11"
-      fill={type === 'heal' ? '#facc15' : '#a855f7'}
-      stroke="#1c130b"
-      strokeWidth="2"
-    />
-    <circle cx="14.5" cy="17" r="2.5" fill="#ffffff" opacity="0.6" />
-  </svg>
-);
+}) => {
+  const fill =
+    type === 'heal'
+      ? '#facc15'
+      : type === 'rage'
+        ? '#a855f7'
+        : type === 'lightning'
+          ? '#38bdf8'
+          : type === 'jump'
+            ? '#4ade80'
+            : '#67e8f9';
+  return (
+    <svg viewBox="0 0 36 36" className={className} aria-hidden="true">
+      <rect x="14" y="5" width="8" height="4" rx="1" fill="#b45309" stroke="#1c130b" strokeWidth="1.4" />
+      <circle cx="18" cy="20" r="11" fill={fill} stroke="#1c130b" strokeWidth="2" />
+      <circle cx="14.5" cy="17" r="2.5" fill="#ffffff" opacity="0.6" />
+    </svg>
+  );
+};
 
 export const BuildingBadgeIcon: React.FC<{ type: BuildingType; className?: string }> = ({
   type,
@@ -237,15 +294,26 @@ export const BuildingBadgeIcon: React.FC<{ type: BuildingType; className?: strin
       ? '#f59e0b'
       : type === 'elixir_collector' || type === 'elixir_storage'
         ? '#d946ef'
-        : type === 'cannon' || type === 'mortar' || type === 'wall' || type === 'statue'
-          ? '#64748b'
-          : type === 'archer_tower' || type === 'air_defense'
-            ? '#b45309'
-            : type === 'wizard_tower' || type === 'spell_factory'
-              ? '#7e22ce'
-              : type === 'flower_bed'
-                ? '#16a34a'
-                : '#b91c1c';
+        : type === 'dark_elixir_drill' ||
+            type === 'dark_elixir_storage' ||
+            type === 'dark_barracks' ||
+            type === 'archer_queen_altar'
+          ? '#4c1d95'
+          : type === 'laboratory'
+            ? '#0284c7'
+            : type === 'hidden_tesla'
+              ? '#0ea5e9'
+              : type === 'bomb' || type === 'giant_bomb' || type === 'spring_trap' || type === 'air_bomb'
+                ? '#dc2626'
+                : type === 'cannon' || type === 'mortar' || type === 'wall' || type === 'statue'
+                  ? '#64748b'
+                  : type === 'archer_tower' || type === 'air_defense'
+                    ? '#b45309'
+                    : type === 'wizard_tower' || type === 'spell_factory'
+                      ? '#7e22ce'
+                      : type === 'flower_bed'
+                        ? '#16a34a'
+                        : '#b91c1c';
   return (
     <svg viewBox="0 0 32 32" className={className} aria-hidden="true">
       <polygon points="16,4 28,11 28,23 16,29 4,23 4,11" fill={color} stroke="#1c130b" strokeWidth="2" />
